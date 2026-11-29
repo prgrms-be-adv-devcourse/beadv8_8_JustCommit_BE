@@ -1,6 +1,6 @@
-# 검색 · 챗봇 측정 (#634 · #636)
+# 검색 · 챗봇 측정 (#634 · #636 · #635)
 
-상품 키워드 검색 · 품종 의미 검색 · 챗봇의 단계별 운영 측정과 의미 검색 속도 개선 전후. 도구 · 폴더 설명은 [부하 측정](README.md).
+상품 키워드 검색 · 품종 의미 검색 · 챗봇의 단계별 운영 측정, 의미 검색 속도 개선 전후, 챗봇 답변 스트리밍. 도구 · 폴더 설명은 [부하 측정](README.md).
 
 ## 검색 · 챗봇 단계별 운영 측정 (#634)
 
@@ -243,3 +243,58 @@ python3 -I ../analysis/stage_timing.py --grafana https://replant.kro.kr/grafana 
 
 - `--grafana` · `EMAIL` · `ROUNDS`는 #634 결과 PR(#693)에서 들어온다. 그 PR이 머지되기 전이면 SSH 터널로 `--grafana` 없이 조회하고 챗봇은 `./run.sh chatbot.js -e MEMBERS=3`
 - 캐시는 파드 메모리라 측정 전에 ai가 재시작되면 비어 있다. 파드가 2개면 적중률이 낮게 나올 수 있으니 `kubectl -n replant get pods -l app=ai`로 개수를 같이 적는다
+
+## 챗봇 답변 스트리밍 (#635)
+
+#634 결과에서 챗봇 시간의 약 82%가 답변 생성(Claude)이었다. 답변을 다 만든 뒤 한 번에 주던 것을 조각마다 보내는 `POST /api/v1/chatbot/messages/stream`(SSE, PR #699)으로 바꿔, 사용자가 첫 글자를 보는 시간을 줄인다. 완료 기준: 첫 글자 p95가 기존 전체 응답 p95보다 짧다.
+
+### 지표
+
+`ai_chatbot_stream_stage_seconds`: 기존 챗봇 단계(`total` · `history` · `embedding` · `product_search` · `species_search` · `search` · `answer` · `save`)에 `first_delta`(요청 시작부터 첫 답변 조각을 보낼 때까지)를 더한 것. `first_delta`는 앞 단계와 겹쳐 「가장 느린 단계」 비교에서 뺀다. 서버가 보낸 시각이라 Nginx · Gateway가 모아 두는지는 아래 「버퍼링 확인」으로 따로 본다.
+
+### 결과
+
+배포(`424c91bc`, CD 2026-11-29 21:59) 뒤 운영 측정, `analysis/stage_timing.py --grafana --only chatbot-stream` 출력(`k6/results/stages-chatbot-stream-635-20261130-0103-stages.json`). k6 `STREAM=1`, 회원 1명 × 18개 × 2회, 조회 구간 2026-11-30 01:03:30 ~ 01:10:30, 40건(보낸 것 37), 실패 0, 답변 생성 36 / 36. ai 파드 2개.
+
+| 단계 | p50 ms | p95 ms |
+|---|---|---|
+| `first_delta` (첫 글자) | 671 | 2,201 |
+| `total` (답변 끝) | 1,319 | 2,917 |
+| `embedding` | 3 | 5 |
+| `search` | 10 | 16 |
+| `answer` | 1,312 | 2,917 |
+| `save` | 7 | 16 |
+
+| 비교 | p50 ms | p95 ms |
+|---|---|---|
+| 기존 챗봇 전체 (`POST chatbot/messages`, 위 #636 「결과」) | 1,581 | 2,935 |
+| 스트리밍 첫 글자 | 671 | 2,201 |
+
+- 첫 글자 p95 2,201ms < 기존 전체 p95 2,935ms로 완료 기준을 만족한다. p50 기준으로 사용자가 글자를 보기 시작하는 시간이 1.6초 → 0.7초
+- 조건 차이: 같은 회원이 22시에 같은 질문을 보낸 뒤라 질문 임베딩 캐시가 38 / 38 적중했다(#636 측정은 50%). 임베딩은 미적중이어도 p95 약 0.6초라 첫 글자 p95 차이를 뒤집지는 않지만 같은 조건 비교는 아니다
+- 건수가 40건이라 p95는 참고만 한다
+
+### 버퍼링 확인
+
+운영에서 한 요청의 이벤트 도착 시각을 클라이언트에서 찍었다 (Python, 레포 밖 확인 스크립트). 질문 「햇빛 적은 방에서 키우기 쉬운 식물 추천해 줘」.
+
+| 시도 | 첫 `products` | 첫 `delta` | `done` | `delta` 도착 |
+|---|---|---|---|---|
+| 1 (ai 새 파드 첫 요청) | 1.76s | 4.01s | 4.83s | 43개, 4.0 ~ 4.8초 |
+| 2 (몇 분 뒤) | 0.19s | 0.73s | 1.58s | 42개, 0.7 ~ 1.6초에 0.1초마다 약 5개씩 |
+
+- `delta`가 끝에 몰리지 않고 고르게 와서 Nginx(`X-Accel-Buffering: no`) · Gateway가 모아 두지 않는다. 클라이언트에 `X-Accel-Buffering`이 안 보이는 것은 Nginx가 이 헤더를 읽고 지우기 때문이라 정상
+- 1번은 #702 배포로 ai 파드가 바뀐 직후(01:10:37 시작)라 Claude 첫 연결이 느렸다. 그 직전 요청은 같은 파드에서 질문 임베딩(OpenAI)이 실패해 503 `CHATBOT_UNAVAILABLE`이었다 → 배포 직후 첫 챗봇 요청이 실패할 수 있음 (따로 확인)
+
+### 다시 재기
+
+```bash
+cd perf/k6
+# 스트리밍 (18개 질문 두 바퀴). 측정 계정이 없으면 EMAIL · PERF_PASSWORD로 회원 1명
+EMAIL=<측정 회원> k6 run -e ROUNDS=2 -e STREAM=1 chatbot.js
+python3 -I ../analysis/stage_timing.py --grafana https://replant.kro.kr/grafana --start <시작> --end <끝> --only chatbot-stream
+```
+
+- 배포 직후에는 1분 이상 데운 다음 잰다 (위 1번처럼 첫 요청이 느리거나 실패함)
+- k6는 본문을 다 받은 뒤 끝나므로 k6의 응답 시간은 첫 글자가 아니라 답변 끝까지다. 첫 글자는 서버 지표 `first_delta`로 본다
+
