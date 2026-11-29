@@ -182,6 +182,12 @@ public class ChatbotService {
         }
     }
 
+    /** 동시 스트림 상한으로 스트림을 열지 못함 (503): 검색은 끝났으니 전체 실패로만 남긴다 */
+    public void rejectStream(PreparedTurn turn) {
+        log.warn("챗봇 스트림 거절(동시 스트림 상한): conversationId={}", turn.conversationId());
+        streamTimers.recordFailure(STAGE_TOTAL, turn.startedAt());
+    }
+
     /**
      * 스트리밍 2단계 (스트림 스레드): 답변 조각을 보내고, 끝나면 전체 답변으로 저장한 뒤 끝 이벤트를 보낸다.
      * 답변 생성이 실패하면(조각을 보낸 뒤라도) 고정 문장 + 상품 카드로 끝낸다 — 화면은 끝 이벤트의 answer로 바꿔 쓴다.
@@ -210,7 +216,10 @@ public class ChatbotService {
             try {
                 sink.done(saved.reply(), saved.messageId());
             } catch (ChatStreamSink.ClientDisconnectedException e) {
+                // 대화는 남아 다시 열면 보이지만, 이 응답으로는 최종 답변 · 카드를 못 받았으니 실패로 센다
                 log.info("챗봇 스트림 끝 이벤트 전달 실패(저장은 됨): conversationId={}", turn.conversationId());
+                streamTimers.recordFailure(STAGE_TOTAL, turn.startedAt());
+                return;
             }
             streamTimers.record(STAGE_TOTAL, turn.startedAt());
         } catch (ChatStreamSink.ClientDisconnectedException e) {

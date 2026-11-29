@@ -80,6 +80,7 @@ public class ChatbotController {
                 }
             });
         } catch (TaskRejectedException e) {
+            chatbotService.rejectStream(turn);
             throw new BusinessException(ChatbotErrorCode.CHATBOT_UNAVAILABLE);
         }
         return emitter;
