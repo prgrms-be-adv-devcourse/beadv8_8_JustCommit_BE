@@ -180,6 +180,10 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
     @EntityGraph(attributePaths = "species")
     List<Product> findByIdGreaterThanOrderByIdAsc(Long id, Limit limit);
 
+    // 검색 정합성 점검(#637): 이 중 DB에 행이 있는 상품 id (인덱스에만 남은 문서를 찾으려고)
+    @Query("SELECT p.id FROM Product p WHERE p.id IN :ids")
+    List<Long> findExistingIds(@Param("ids") Collection<Long> ids);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE) // 커밋 전까지 이 상품 행을 잠가 주문 예약(reserve)과 동시에 실행돼도 덮어쓰지 않게 함
     Optional<Product> findWithLockById(@Param("id") Long id);
 

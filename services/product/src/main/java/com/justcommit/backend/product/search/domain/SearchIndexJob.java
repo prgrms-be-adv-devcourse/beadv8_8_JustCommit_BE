@@ -93,6 +93,10 @@ public class SearchIndexJob {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    // 스케줄러가 등록한 작업의 예정 실행 시각 (정합성 점검 회차, #637). 같은 종류 · 같은 회차는 한 번만 (유니크)
+    @Column(name = "scheduled_for")
+    private LocalDateTime scheduledFor;
+
     // 재색인: 등록만 하고 실행자가 시작할 때 FILLING
     public static SearchIndexJob queued(SearchIndexJobType type, String worker, LocalDateTime now) {
         SearchIndexJob job = new SearchIndexJob();
@@ -101,6 +105,14 @@ public class SearchIndexJob {
         job.worker = worker;
         job.heartbeatAt = now;
         job.createdAt = now;
+        return job;
+    }
+
+    // 정합성 점검: 스케줄러 회차(scheduledFor)마다 한 번만 등록, 실행자가 시작할 때 FILLING
+    public static SearchIndexJob scheduled(SearchIndexJobType type, String worker, LocalDateTime scheduledFor,
+                                           LocalDateTime now) {
+        SearchIndexJob job = queued(type, worker, now);
+        job.scheduledFor = scheduledFor;
         return job;
     }
 
