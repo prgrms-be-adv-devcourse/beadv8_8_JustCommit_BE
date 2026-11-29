@@ -3,6 +3,7 @@ package com.justcommit.backend.product.search.application;
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.product.exception.ProductErrorCode;
 import com.justcommit.backend.product.product.infrastructure.ProductRepository;
+import com.justcommit.backend.product.search.application.ProductIndexService.ConsistencyResult;
 import com.justcommit.backend.product.search.application.ProductIndexService.RebuildResult;
 import com.justcommit.backend.product.search.application.ProductIndexService.ReindexResult;
 import com.justcommit.backend.product.search.application.SearchIndexJobTracker.JobProgress;
@@ -10,6 +11,7 @@ import com.justcommit.backend.product.search.domain.SearchIndexJob;
 import com.justcommit.backend.product.search.domain.SearchIndexJobPhase;
 import com.justcommit.backend.product.search.domain.SearchIndexJobType;
 import com.justcommit.backend.product.search.infrastructure.SearchIndexJobRepository;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.time.Clock;
@@ -33,7 +35,7 @@ import org.springframework.stereotype.Service;
  *       (Postgres advisory lock은 세션 잠금이라 작업 내내 연결 하나를 잡아야 해서 쓰지 않음).</li>
  *   <li>죽은 작업: 실행 중인 서버는 배치마다 · 단계가 바뀔 때마다 하트비트를 갱신한다. staleAfter 동안 갱신이 없으면 서버가 죽은 것으로 보고
  *       다음 요청 · 정리 스케줄러가 실패 처리해 잠금을 푼다 ({@link #failStaleJobs}). 하트비트 사이에는 DB 조회 한 번과
- *       OpenSearch 호출 한 번(bulk · refresh · alias 이동 · 삭제, 모두 읽기 타임아웃 2초)만 있어 기본 2분이면 살아 있는 작업을 잘못 실패 처리하지 않는다.
+ *       OpenSearch 호출 한 번(bulk · refresh · alias 이동 · 삭제, 정합성 점검은 버전 읽기 + bulk 두 번, 모두 읽기 타임아웃 2초)만 있어 기본 2분이면 살아 있는 작업을 잘못 실패 처리하지 않는다.
  *       읽기 타임아웃을 크게 늘리면 staleAfter도 그보다 넉넉히 늘린다.</li>
  *   <li>전체 색인은 지금처럼 요청 스레드에서 실행하고 결과를 응답하며, 재색인은 등록만 하고 별도 실행자에서 돈다.</li>
  * </ul>
@@ -51,13 +53,18 @@ public class SearchIndexJobService {
     private final Clock clock;
     private final Duration staleAfter;
     private final String worker;
+    private final MeterRegistry meterRegistry;
+
+    /** 정합성 점검이 고친 문서 수 (#637): {@code product_search_consistency_documents_total{result="reindexed|deleted|orphan_deleted|failed"}} */
+    public static final String CONSISTENCY_METRIC = "product.search.consistency.documents";
 
     public SearchIndexJobService(SearchIndexJobRepository repository, SearchIndexJobTracker tracker,
                                  ProductIndexService indexService, ProductRepository productRepository,
                                  ProductSearchIndex searchIndex,
                                  @Qualifier("searchIndexJobExecutor") TaskExecutor executor, Clock clock,
                                  @Value("${custom.search.index-job.stale-after:PT2M}") Duration staleAfter,
-                                 @Value("${custom.search.index-job.worker:}") String worker) {
+                                 @Value("${custom.search.index-job.worker:}") String worker,
+                                 MeterRegistry meterRegistry) {
         this.repository = repository;
         this.tracker = tracker;
         this.indexService = indexService;
@@ -67,6 +74,7 @@ public class SearchIndexJobService {
         this.clock = clock;
         this.staleAfter = staleAfter;
         this.worker = worker.isBlank() ? hostName() : worker;
+        this.meterRegistry = meterRegistry;
     }
 
     // 무중단 재색인 등록: 작업 행만 남기고 바로 돌려줌 (202). 실제 재색인은 실행자에서
@@ -81,6 +89,25 @@ public class SearchIndexJobService {
             throw new BusinessException(ProductErrorCode.SEARCH_INDEXING_IN_PROGRESS);
         }
         log.info("상품 검색 무중단 재색인 등록: jobId={}, worker={}", job.getId(), worker);
+        return SearchIndexJobStatus.of(job);
+    }
+
+    /**
+     * 정합성 점검 등록 (#637, 스케줄러가 부름): 재색인과 같은 작업 행 잠금이라 다른 색인 작업이 돌고 있으면 409로 등록하지 않는다.
+     * 같은 회차(scheduledFor)가 이미 등록됐어도 409: 앞 파드가 점검을 끝낸 뒤 늦게 깬 파드가 다시 훑지 않게 (회차 유니크).
+     * 점검은 수 분 걸릴 수 있어 스케줄러 스레드(Outbox 재전송과 같이 씀)를 잡지 않게 재색인 실행자에서 돈다
+     */
+    public SearchIndexJobStatus requestConsistencyCheck(LocalDateTime scheduledFor) {
+        failStaleJobs();
+        SearchIndexJob job = register(SearchIndexJob.scheduled(SearchIndexJobType.CONSISTENCY_CHECK, worker,
+                scheduledFor, now()));
+        try {
+            executor.execute(() -> runConsistencyCheck(job.getId()));
+        } catch (TaskRejectedException e) {
+            tracker.fail(job.getId(), "실행자가 아직 이전 작업을 실행 중이라 시작하지 못함");
+            throw new BusinessException(ProductErrorCode.SEARCH_INDEXING_IN_PROGRESS);
+        }
+        log.info("상품 검색 정합성 점검 등록: jobId={}, worker={}, scheduledFor={}", job.getId(), worker, scheduledFor);
         return SearchIndexJobStatus.of(job);
     }
 
@@ -134,16 +161,53 @@ public class SearchIndexJobService {
         }
     }
 
-    private void runRebuild(Long jobId) {
-        // 시작 단계(상품 수 세기 · 시작 기록)의 DB 오류도 실패로 남김. 안 그러면 QUEUED로 남아 정리 작업 전까지 다음 색인이 막힘
+    private void runConsistencyCheck(Long jobId) {
+        if (!start(jobId)) {
+            return;
+        }
+        JobProgress progress = tracker.progress(jobId, SearchIndexJobPhase.FILLING);
+        try {
+            ConsistencyResult result = indexService.checkConsistency(progress);
+            count("reindexed", result.reindexed());
+            count("deleted", result.deleted());
+            count("orphan_deleted", result.orphansDeleted());
+            count("failed", result.failed());
+            if (result.failed() > 0) {
+                // 일부만 고쳤으면 실패로 남겨 작업 조회 · 로그에서 보이게. 고친 것은 그대로 반영돼 있고 다음 점검이 나머지를 다시 시도
+                tracker.fail(jobId, "정합성 점검 중 " + result.failed() + "건을 고치지 못함 (로그 확인, 다음 점검에서 다시 시도)");
+            } else {
+                tracker.complete(jobId, null);
+            }
+        } catch (SearchIndexJobAbandonedException e) {
+            log.warn(e.getMessage());
+        } catch (RuntimeException e) {
+            log.error("상품 검색 정합성 점검 실패: jobId={}", jobId, e);
+            tracker.fail(jobId, reason(e, progress));
+        }
+    }
+
+    private void count(String result, int amount) {
+        meterRegistry.counter(CONSISTENCY_METRIC, "result", result).increment(amount);
+    }
+
+    // 실행자에서 등록된 작업을 시작. 시작 단계(상품 수 세기 · 시작 기록)의 DB 오류도 실패로 남김.
+    // 안 그러면 QUEUED로 남아 정리 작업 전까지 다음 색인이 막힘
+    private boolean start(Long jobId) {
         try {
             if (!tracker.start(jobId, worker, productRepository.count())) {
-                log.warn("상품 검색 재색인 작업 {}가 시작 전에 끝난 것으로 기록돼 실행하지 않음", jobId);
-                return;
+                log.warn("상품 검색 색인 작업 {}가 시작 전에 끝난 것으로 기록돼 실행하지 않음", jobId);
+                return false;
             }
+            return true;
         } catch (RuntimeException e) {
-            log.error("상품 검색 무중단 재색인 시작 실패: jobId={}", jobId, e);
+            log.error("상품 검색 색인 작업 시작 실패: jobId={}", jobId, e);
             tracker.fail(jobId, "시작하지 못함: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            return false;
+        }
+    }
+
+    private void runRebuild(Long jobId) {
+        if (!start(jobId)) {
             return;
         }
         JobProgress progress = tracker.progress(jobId, SearchIndexJobPhase.FILLING);

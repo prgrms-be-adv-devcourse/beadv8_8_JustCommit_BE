@@ -19,7 +19,7 @@
 
 | 수집 대상 | 방법 |
 |---|---|
-| 서비스 | `/actuator/prometheus` (HTTP · Hikari · Tomcat · JVM). 검색 · 챗봇은 단계별 시간도: `product_search_stage_seconds` · `ai_species_search_stage_seconds` · `ai_chatbot_stage_seconds` (태그 `stage` · `outcome`, 단계 목록은 `perf/search-chatbot.md` 「검색 · 챗봇 단계별 운영 측정」) |
+| 서비스 | `/actuator/prometheus` (HTTP · Hikari · Tomcat · JVM). 검색 · 챗봇은 단계별 시간도: `product_search_stage_seconds` · `ai_species_search_stage_seconds` · `ai_chatbot_stage_seconds` (태그 `stage` · `outcome`, 단계 목록은 `perf/search-chatbot.md` 「검색 · 챗봇 단계별 운영 측정」). 검색 정합성 점검이 실제로 고친 문서 수 `product_search_consistency_documents_total`(태그 `result`: `reindexed` · `deleted` · `orphan_deleted` · `failed`, bulk 응답 기준이라 그사이 더 새 버전이 있어 건너뛴 건은 안 셈, 0이 아니면 이벤트 색인이 빠진 것) |
 | 서버 (앱 · 데이터) | node-exporter (CPU · 메모리 · 디스크 · CPU steal). 앱 서버는 Alloy 내장 `prometheus.exporter.unix`로 같은 지표 |
 | PostgreSQL | postgres-exporter |
 | Kafka | kafka-exporter (토픽별 offset → DLT 유입 알림) |

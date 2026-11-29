@@ -1,6 +1,7 @@
 package com.justcommit.backend.product.search.application;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 상품 검색 인덱스에 쓰는 쪽 (구현: search/infrastructure/OpenSearchProductIndex).
@@ -37,6 +38,17 @@ public interface ProductSearchIndex {
     void switchAlias(String from, String to);
 
     void deleteIndex(String index);
+
+    // 정합성 점검 (#637) ------------------------------------------------------------------
+
+    // 상품 id → alias에 있는 문서의 버전 (한 요청으로). 문서가 없으면 맵에 없음
+    Map<Long, Long> versions(List<Long> productIds);
+
+    // alias의 문서를 상품 id 순서로 afterId 다음부터 size개 (DB에 없는 상품의 문서를 찾으려고)
+    List<IndexedVersion> scan(long afterId, int size);
+
+    record IndexedVersion(Long productId, long version) {
+    }
 
     // 한 건의 쓰기. document가 null이면 삭제
     record Write(Long productId, ProductDocument document, long version) {

@@ -4,17 +4,21 @@ import com.justcommit.backend.product.ProductStatus;
 import com.justcommit.backend.product.product.domain.Product;
 import com.justcommit.backend.product.product.infrastructure.ProductRepository;
 import com.justcommit.backend.product.search.application.ProductSearchIndex.BulkResult;
+import com.justcommit.backend.product.search.application.ProductSearchIndex.IndexedVersion;
 import com.justcommit.backend.product.search.application.ProductSearchIndex.Write;
 import com.justcommit.backend.product.search.domain.SearchIndexJobPhase;
 import com.justcommit.backend.product.species.domain.SpeciesAlias;
 import com.justcommit.backend.product.species.infrastructure.SpeciesRepository;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Limit;
@@ -143,6 +147,104 @@ public class ProductIndexService {
         return rebuild(IndexProgress.NONE);
     }
 
+    /**
+     * 정합성 점검 (#637): DB와 alias 문서의 버전(외부 버전 = 상품 version)을 비교해 어긋난 것만 고친다.
+     * 이벤트 색인이 DLT로 빠졌거나 Outbox 발행을 포기해 문서가 늦은 경우를 하루 안에 맞추려고. 전체 색인과 달리 맞는 문서는 쓰지 않는다.
+     *
+     * <ol>
+     *   <li>DB 상품을 id 순서로 500개씩 읽고, 같은 id의 문서 버전을 한 요청으로 읽는다.
+     *       삭제 상품인데 문서가 있으면 지우고, 그 밖의 상품인데 문서가 없거나 버전이 DB보다 작으면 다시 색인한다.
+     *       숨김 · 검수 중 상품도 문서를 두고 검색할 때 거르므로(#486) 버전만 맞으면 된다.
+     *       문서 버전이 DB보다 크면 읽는 사이 이벤트 색인이 더 새 값을 쓴 것이라 그대로 둔다.</li>
+     *   <li>문서를 id 순서로 500개씩 훑어 DB에 행이 없는 상품의 문서를 지운다
+     *       (상품 행은 지우지 않으므로 정상이면 0건, 상품 DB를 비우고 다시 시작했을 때 남은 문서 정리).</li>
+     * </ol>
+     * 고치는 쓰기도 외부 버전이라, 점검과 이벤트 색인이 겹쳐도 옛 값이 새 값을 덮지 않는다.
+     * 품종명 · 별칭 · 학명만 바뀐 경우는 상품 버전이 그대로라 찾지 못한다 (그때는 무중단 재색인).
+     */
+    public ConsistencyResult checkConsistency(IndexProgress progress) {
+        long lastId = 0;
+        int compared = 0;
+        int reindexed = 0;
+        int deleted = 0;
+        int skipped = 0;
+        int failed = 0;
+        while (true) {
+            List<Product> products = productRepository.findByIdGreaterThanOrderByIdAsc(lastId, Limit.of(BATCH_SIZE));
+            if (products.isEmpty()) {
+                break;
+            }
+            Map<Long, Long> indexed = searchIndex.versions(products.stream().map(Product::getId).toList());
+            List<Product> toSave = new ArrayList<>();
+            List<Write> deletes = new ArrayList<>();
+            for (Product product : products) {
+                Long version = indexed.get(product.getId());
+                if (product.getStatus() == ProductStatus.DELETED) {
+                    if (version != null) {
+                        deletes.add(Write.delete(product.getId(), product.getVersion()));
+                    }
+                } else if (version == null || version < product.getVersion()) {
+                    toSave.add(product);
+                }
+            }
+            Map<Long, List<String>> aliases = toSave.isEmpty() ? Map.of() : aliasesBySpecies(toSave);
+            List<Write> saves = toSave.stream()
+                    .map(product -> Write.save(ProductDocument.of(product,
+                            aliases.getOrDefault(product.getSpecies().getId(), List.of())), product.getVersion()))
+                    .toList();
+            // 지표에 실제로 반영된 수를 종류별로 남기려고 삭제 · 색인을 따로 보낸다 (어긋난 문서가 있을 때만 요청이 나감)
+            BulkResult deleteResult = searchIndex.bulk(deletes);
+            BulkResult saveResult = searchIndex.bulk(saves);
+            int sent = deletes.size() + saves.size();
+            if (sent > 0) {
+                // 어긋난 원인을 찾을 때 리스너 실패 로그 · DLT · Outbox FAILED와 맞춰 볼 id
+                log.warn("검색 정합성 점검: 어긋난 상품 문서 고침 (다시 색인 {}/{}, 삭제 {}/{}, 반영/보냄): productIds={}",
+                        saveResult.applied(), saves.size(), deleteResult.applied(), deletes.size(),
+                        Stream.concat(deletes.stream(), saves.stream()).map(Write::productId).toList());
+            }
+            compared += products.size();
+            reindexed += saveResult.applied();
+            deleted += deleteResult.applied();
+            skipped += deleteResult.skipped() + saveResult.skipped();
+            int batchFailed = deleteResult.failed() + saveResult.failed();
+            failed += batchFailed;
+            lastId = products.getLast().getId();
+            // 비교 수 · 그중 맞아서(또는 더 새 버전이 이미 있어) 그대로 둔 수 · 고치다 실패한 수 + 하트비트
+            progress.batch(products.size(),
+                    products.size() - sent + deleteResult.skipped() + saveResult.skipped(), batchFailed);
+        }
+
+        long lastDocId = 0;
+        int orphans = 0;
+        while (true) {
+            List<IndexedVersion> documents = searchIndex.scan(lastDocId, BATCH_SIZE);
+            if (documents.isEmpty()) {
+                break;
+            }
+            Set<Long> existing = new HashSet<>(productRepository.findExistingIds(
+                    documents.stream().map(IndexedVersion::productId).toList()));
+            // 삭제는 저장된 버전보다 커야 반영되므로 문서 버전 + 1
+            List<Write> writes = documents.stream()
+                    .filter(document -> !existing.contains(document.productId()))
+                    .map(document -> Write.delete(document.productId(), document.version() + 1))
+                    .toList();
+            BulkResult result = searchIndex.bulk(writes);
+            if (!writes.isEmpty()) {
+                log.warn("검색 정합성 점검: DB에 없는 상품의 문서 {}건 삭제: productIds={}",
+                        writes.size(), writes.stream().map(Write::productId).toList());
+            }
+            orphans += result.applied();
+            skipped += result.skipped();
+            failed += result.failed();
+            lastDocId = documents.getLast().productId();
+            // 문서 훑기는 비교 수에 넣지 않고 실패 수 · 하트비트만
+            progress.batch(0, 0, result.failed());
+        }
+        ConsistencyResult result = new ConsistencyResult(compared, reindexed, deleted, orphans, skipped, failed);
+        log.info("검색 정합성 점검 끝: {}", result);
+        return result;
+    }
+
     // 다 채우지 못한 새 인덱스는 지운다 (다음 재색인이 같은 이름으로 다시 만들 수 있게)
     private void discard(String index) {
         try {
@@ -212,6 +314,20 @@ public class ProductIndexService {
      * failed는 OpenSearch가 거절한 수 (0이 아니면 로그를 보고 다시 실행)
      */
     public record ReindexResult(int indexed, int deleted, int skipped, int failed) {
+    }
+
+    /**
+     * 정합성 점검 결과. compared는 비교한 DB 상품 수, reindexed · deleted · orphansDeleted는 실제로 반영된 수
+     * (다시 색인 · 삭제 상품 문서 삭제 · DB에 없는 상품 문서 삭제). 고치려고 보냈지만 그사이 이벤트 색인이 더 새 버전을 써서
+     * 건너뛴 수는 skipped, OpenSearch가 거절한 수는 failed로 따로 센다 (reindexed 등에 들어가지 않음)
+     */
+    public record ConsistencyResult(int compared, int reindexed, int deleted, int orphansDeleted, int skipped,
+                                    int failed) {
+
+        // 실제로 고친 문서 수
+        public int repaired() {
+            return reindexed + deleted + orphansDeleted;
+        }
     }
 
     /**

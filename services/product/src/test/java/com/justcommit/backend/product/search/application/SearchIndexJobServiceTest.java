@@ -7,20 +7,24 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.common.testcontainers.SharedPostgres;
 import com.justcommit.backend.product.exception.ProductErrorCode;
 import com.justcommit.backend.product.product.infrastructure.ProductRepository;
+import com.justcommit.backend.product.search.application.ProductIndexService.ConsistencyResult;
 import com.justcommit.backend.product.search.application.ProductIndexService.RebuildResult;
 import com.justcommit.backend.product.search.application.ProductIndexService.ReindexResult;
 import com.justcommit.backend.product.search.domain.SearchIndexJobPhase;
 import com.justcommit.backend.product.search.domain.SearchIndexJobType;
 import com.justcommit.backend.product.search.infrastructure.SearchIndexJobRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +66,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class SearchIndexJobServiceTest {
 
     private static final Duration STALE_AFTER = Duration.ofMinutes(2);
+    private static final String CRON = "0 0 4 * * *";
+    // 테스트 시계(2026-11-27 10:00 KST)의 정합성 점검 회차
+    private static final LocalDateTime SLOT = LocalDateTime.of(2026, 11, 27, 4, 0);
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -76,6 +83,7 @@ class SearchIndexJobServiceTest {
     ProductSearchIndex searchIndex;
     ApplicationEventPublisher events;
     SearchIndexJobTracker tracker;
+    SimpleMeterRegistry meterRegistry;
 
     @BeforeEach
     void setUp() {
@@ -85,6 +93,7 @@ class SearchIndexJobServiceTest {
         searchIndex = mock(ProductSearchIndex.class);
         events = mock(ApplicationEventPublisher.class);
         tracker = new SearchIndexJobTracker(repository, events, clock);
+        meterRegistry = new SimpleMeterRegistry();
     }
 
     @AfterEach
@@ -135,6 +144,98 @@ class SearchIndexJobServiceTest {
         ArgumentCaptor<SearchIndexJobFinishedEvent> event = ArgumentCaptor.forClass(SearchIndexJobFinishedEvent.class);
         verify(events).publishEvent(event.capture());
         assertThat(event.getValue().status().phase()).isEqualTo(SearchIndexJobPhase.COMPLETED);
+    }
+
+    @Test
+    @DisplayName("[#637] 정합성 점검은 작업(CONSISTENCY_CHECK)으로 실행자에서 돌고, 비교 수 · 그대로 둔 수와 고친 문서 수 지표가 남음")
+    void consistencyCheckIsRecorded() {
+        given(indexService.checkConsistency(any())).willAnswer(invocation -> {
+            IndexProgress progress = invocation.getArgument(0);
+            progress.batch(500, 497, 0);
+            progress.batch(20, 20, 0);
+            return new ConsistencyResult(520, 2, 1, 1, 0, 0);
+        });
+        SearchIndexJobService service = service("A", new SyncTaskExecutor());
+
+        SearchIndexJobStatus done = service.status(service.requestConsistencyCheck(SLOT).jobId());
+
+        assertThat(done.type()).isEqualTo(SearchIndexJobType.CONSISTENCY_CHECK);
+        assertThat(done.phase()).isEqualTo(SearchIndexJobPhase.COMPLETED);
+        assertThat(done.processed()).isEqualTo(520);
+        assertThat(done.skipped()).isEqualTo(517);
+        assertThat(consistencyCount("reindexed")).isEqualTo(2);
+        assertThat(consistencyCount("deleted")).isEqualTo(1);
+        assertThat(consistencyCount("orphan_deleted")).isEqualTo(1);
+        assertThat(consistencyCount("failed")).isZero();
+    }
+
+    @Test
+    @DisplayName("[#637] 정합성 점검에서 고치지 못한 문서가 있으면 FAILED로 남겨 알림에서 보이게 함 (고친 것은 그대로)")
+    void consistencyCheckWithFailuresIsFailed() {
+        given(indexService.checkConsistency(any())).willReturn(new ConsistencyResult(520, 3, 0, 0, 0, 2));
+        SearchIndexJobService service = service("A", new SyncTaskExecutor());
+
+        SearchIndexJobStatus done = service.status(service.requestConsistencyCheck(SLOT).jobId());
+
+        assertThat(done.phase()).isEqualTo(SearchIndexJobPhase.FAILED);
+        assertThat(done.failureReason()).contains("2건을 고치지 못함");
+        assertThat(consistencyCount("failed")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("[#637 완료 기준 2] 재색인이 돌고 있으면 정합성 점검은 등록되지 않고, 스케줄러는 예외 없이 이번 회차를 건너뜀")
+    void consistencyCheckSkipsWhileRebuilding() {
+        // 실행하지 않는 실행자: 재색인이 QUEUED로 남아 잠금을 쥔 상태
+        SearchIndexJobService service = service("A", task -> { });
+        service.requestRebuild();
+
+        assertThatThrownBy(() -> service.requestConsistencyCheck(SLOT))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ProductErrorCode.SEARCH_INDEXING_IN_PROGRESS);
+        new SearchIndexConsistencyScheduler(service, CRON, clock).check();
+        assertThat(repository.findAll()).extracting("type").containsExactly(SearchIndexJobType.REBUILD);
+        verify(indexService, never()).checkConsistency(any());
+    }
+
+    @Test
+    @DisplayName("[#637] 한 파드가 점검을 끝낸 뒤 늦게 깬 다른 파드가 같은 회차를 부르면 다시 등록하지 않음, 다음 회차는 등록")
+    void consistencyCheckRunsOncePerSlot() {
+        given(indexService.checkConsistency(any())).willReturn(new ConsistencyResult(1, 0, 0, 0, 0, 0));
+        SearchIndexJobService podA = service("A", new SyncTaskExecutor());
+        SearchIndexJobService podB = service("B", new SyncTaskExecutor());
+
+        new SearchIndexConsistencyScheduler(podA, CRON, clock).check();
+        clock.advance(Duration.ofMinutes(10));
+        new SearchIndexConsistencyScheduler(podB, CRON, clock).check();
+
+        assertThat(repository.findAll()).singleElement().satisfies(job -> {
+            assertThat(job.getWorker()).isEqualTo("A");
+            assertThat(job.getScheduledFor()).isEqualTo(SLOT);
+            assertThat(job.getPhase()).isEqualTo(SearchIndexJobPhase.COMPLETED);
+        });
+        verify(indexService, times(1)).checkConsistency(any());
+
+        clock.advance(Duration.ofDays(1));
+        new SearchIndexConsistencyScheduler(podB, CRON, clock).check();
+        assertThat(repository.findAll()).extracting("scheduledFor").containsExactlyInAnyOrder(SLOT, SLOT.plusDays(1));
+    }
+
+    @Test
+    @DisplayName("[#637] 회차는 지금 이하인 가장 늦은 cron 시각 (04시 전이면 전날 04시)")
+    void currentSlotIsLatestCronTime() {
+        SearchIndexConsistencyScheduler scheduler = new SearchIndexConsistencyScheduler(
+                service("A", task -> { }), CRON, clock);
+        assertThat(scheduler.currentSlot()).isEqualTo(SLOT);
+
+        // 2026-11-28 03:59 KST
+        clock.advance(Duration.ofHours(17).plusMinutes(59));
+        assertThat(scheduler.currentSlot()).isEqualTo(SLOT);
+        clock.advance(Duration.ofMinutes(1));
+        assertThat(scheduler.currentSlot()).isEqualTo(SLOT.plusDays(1));
+    }
+
+    private double consistencyCount(String result) {
+        return meterRegistry.counter(SearchIndexJobService.CONSISTENCY_METRIC, "result", result).count();
     }
 
     @Test
@@ -330,7 +431,7 @@ class SearchIndexJobServiceTest {
         ProductRepository failingProducts = mock(ProductRepository.class);
         given(failingProducts.count()).willThrow(new IllegalStateException("DB 연결 실패"));
         SearchIndexJobService service = new SearchIndexJobService(repository, tracker, indexService, failingProducts,
-                searchIndex, new SyncTaskExecutor(), clock, STALE_AFTER, "A");
+                searchIndex, new SyncTaskExecutor(), clock, STALE_AFTER, "A", new SimpleMeterRegistry());
 
         Long jobId = service.requestRebuild().jobId();
 
@@ -387,7 +488,7 @@ class SearchIndexJobServiceTest {
 
     private SearchIndexJobService service(String worker, TaskExecutor executor) {
         return new SearchIndexJobService(repository, tracker, indexService, productRepository, searchIndex, executor,
-                clock, STALE_AFTER, worker);
+                clock, STALE_AFTER, worker, meterRegistry);
     }
 
     // 테스트에서 시간을 앞으로 돌리는 시계 (하트비트 끊김 흉내)
