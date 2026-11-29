@@ -18,6 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +43,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 기다리지 않고 바로 그 예외를 던지고(차례로 하던 때와 같은 응답), 품종 검색은 시작부터 species-search-timeout(기본 2초)까지만 기다린다.
  * 넘으면 품종 검색이 실패했을 때와 같이 응답한다 (DB 쿼리는 뒤에서 끝까지 돈다). 단계 시간은 검색마다 따로 남는다.
  * 질문 임베딩 캐시는 회원마다 따로 쓴다 ({@link QueryEmbedder#chatbotScope}).
+ *
+ * <p>스트리밍(#635)은 같은 단계를 {@code ai.chatbot.stream.stage}에 따로 남기고(전체 응답과 섞지 않게), 요청 시작부터
+ * 첫 글자가 화면에 갈 때까지를 {@code first_delta}로 남긴다: LLM 조각이면 success, 답변 생성 실패로 고정 문장이 첫 글자면 failure.
+ * 검색까지({@link #prepareStream})는 요청 스레드에서 해서 404 · 403 · 503은 기존 API와 같은 HTTP 응답이 되고,
+ * 답변 생성 · 저장({@link #stream})만 스트림으로 보낸다. 클라이언트가 중간에 끊으면 LLM 호출을 멈추고 대화를 저장하지 않는다.
  */
 @Slf4j
 @Service
@@ -60,6 +66,8 @@ public class ChatbotService {
     public static final String STAGE_ANSWER = "answer";
     public static final String STAGE_SAVE = "save";
     public static final String STAGE_TOTAL = "total";
+    public static final String STREAM_METRIC = "ai.chatbot.stream.stage";
+    public static final String STAGE_FIRST_DELTA = "first_delta";
 
     private final ConversationRepository conversationRepository;
     private final ChatSearchRepository searchRepository;
@@ -75,6 +83,7 @@ public class ChatbotService {
     private final double speciesMinSimilarity;
     private final int historySize;
     private final StageTimers timers;
+    private final StageTimers streamTimers;
     // 상품 · 품종 검색 동시 실행용 (요청마다 가상 스레드 2개, DB 연결 풀이 실제 동시 수를 막음). 로그 traceId를 넘겨준다
     private final SimpleAsyncTaskExecutor searchExecutor;
     // 품종 검색을 기다리는 최대 시간 (검색 시작부터)
@@ -114,6 +123,10 @@ public class ChatbotService {
                 List.of(STAGE_HISTORY, STAGE_EMBEDDING, STAGE_PRODUCT_SEARCH, STAGE_SPECIES_SEARCH, STAGE_SEARCH,
                         STAGE_ANSWER, STAGE_SAVE, STAGE_TOTAL),
                 Duration.ofMillis(5), Duration.ofSeconds(30));
+        this.streamTimers = new StageTimers(meterRegistry, STREAM_METRIC, "챗봇 스트리밍 메시지 단계별 시간 (#635)",
+                List.of(STAGE_HISTORY, STAGE_EMBEDDING, STAGE_PRODUCT_SEARCH, STAGE_SPECIES_SEARCH, STAGE_SEARCH,
+                        STAGE_FIRST_DELTA, STAGE_ANSWER, STAGE_SAVE, STAGE_TOTAL),
+                Duration.ofMillis(5), Duration.ofSeconds(30));
         this.searchExecutor = new SimpleAsyncTaskExecutor("chatbot-search-");
         this.searchExecutor.setVirtualThreads(true);
         this.searchExecutor.setTaskDecorator(new ContextPropagatingTaskDecorator());
@@ -127,32 +140,143 @@ public class ChatbotService {
             List<ProductHit> cards) {
     }
 
-    public ChatReply send(long memberId, UUID conversationId, String message) {
-        long startedAt = System.nanoTime();
-        return timers.time(STAGE_TOTAL, () -> send(memberId, conversationId, message, startedAt));
+    /**
+     * 검색까지 끝낸 한 턴. 스트리밍은 이것을 받아 상품 카드를 먼저 보내고 {@link #stream}으로 답변을 이어 보낸다.
+     * startedAt은 요청 시작 시각({@link System#nanoTime()}), 첫 글자 · 전체 시간의 기준
+     */
+    public record PreparedTurn(long memberId, UUID conversationId, boolean isNew, String question,
+            List<ChatTurn> history, ChatSearchResult result, long startedAt) {
     }
 
-    private ChatReply send(long memberId, UUID conversationId, String message, long startedAt) {
+    private record SavedTurn(ChatReply reply, long messageId) {
+    }
+
+    public ChatReply send(long memberId, UUID conversationId, String message) {
+        long startedAt = System.nanoTime();
+        return timers.time(STAGE_TOTAL, () -> {
+            PreparedTurn turn = prepare(timers, memberId, conversationId, message, startedAt);
+            String answer = null;
+            int llmCalls = 0;
+            if (answerGenerator.isConfigured()) {
+                llmCalls = 1;
+                try {
+                    answer = timers.time(STAGE_ANSWER, () -> plainText(answerGenerator.answer(prompt(turn))));
+                } catch (RuntimeException e) {
+                    // 실패(시간 초과 등)도 outcome=failure로 남는다: 고정 문장으로 답하기 전에 사용자가 기다린 시간
+                    log.warn("챗봇 답변 생성 실패, 고정 문장으로 답함: conversationId={}, error={}",
+                            turn.conversationId(), e.toString());
+                }
+            }
+            return save(timers, turn, answer, llmCalls, false).reply();
+        });
+    }
+
+    /** 스트리밍 1단계 (요청 스레드): 대화 주인 확인 · 임베딩 · 검색. 404 · 403 · 503은 여기서 예외로 끝난다 */
+    public PreparedTurn prepareStream(long memberId, UUID conversationId, String message) {
+        long startedAt = System.nanoTime();
+        try {
+            return prepare(streamTimers, memberId, conversationId, message, startedAt);
+        } catch (RuntimeException e) {
+            streamTimers.recordFailure(STAGE_TOTAL, startedAt);
+            throw e;
+        }
+    }
+
+    /**
+     * 스트리밍 2단계 (스트림 스레드): 답변 조각을 보내고, 끝나면 전체 답변으로 저장한 뒤 끝 이벤트를 보낸다.
+     * 답변 생성이 실패하면(조각을 보낸 뒤라도) 고정 문장 + 상품 카드로 끝낸다 — 화면은 끝 이벤트의 answer로 바꿔 쓴다.
+     * 예외를 밖으로 던지지 않는다 (스트림 스레드라 받을 곳이 없음)
+     */
+    public void stream(PreparedTurn turn, ChatStreamSink sink) {
+        try {
+            String answer = null;
+            int llmCalls = 0;
+            boolean[] firstSent = {false};
+            if (answerGenerator.isConfigured()) {
+                llmCalls = 1;
+                answer = streamAnswer(turn, text -> {
+                    sink.delta(text);
+                    if (!firstSent[0]) {
+                        firstSent[0] = true;
+                        streamTimers.record(STAGE_FIRST_DELTA, turn.startedAt());
+                    }
+                });
+            }
+            if (!firstSent[0]) {
+                // 키 없음 · 첫 조각 전 실패: 끝 이벤트의 고정 문장이 첫 글자
+                streamTimers.recordFailure(STAGE_FIRST_DELTA, turn.startedAt());
+            }
+            SavedTurn saved = save(streamTimers, turn, answer, llmCalls, true);
+            try {
+                sink.done(saved.reply(), saved.messageId());
+            } catch (ChatStreamSink.ClientDisconnectedException e) {
+                log.info("챗봇 스트림 끝 이벤트 전달 실패(저장은 됨): conversationId={}", turn.conversationId());
+            }
+            streamTimers.record(STAGE_TOTAL, turn.startedAt());
+        } catch (ChatStreamSink.ClientDisconnectedException e) {
+            log.info("챗봇 스트림 중단(클라이언트 연결 끊김), 대화를 저장하지 않음: conversationId={}, elapsedMs={}",
+                    turn.conversationId(), (System.nanoTime() - turn.startedAt()) / 1_000_000);
+            streamTimers.recordFailure(STAGE_TOTAL, turn.startedAt());
+        } catch (RuntimeException e) {
+            log.error("챗봇 스트림 실패: conversationId={}", turn.conversationId(), e);
+            streamTimers.recordFailure(STAGE_TOTAL, turn.startedAt());
+            try {
+                sink.error(ChatbotErrorCode.CHATBOT_UNAVAILABLE);
+            } catch (ChatStreamSink.ClientDisconnectedException ignored) {
+                // 이미 끊긴 연결
+            }
+        }
+    }
+
+    /** 답변 조각을 마크다운 강조를 지워 넘기고 전체 답변을 돌려준다. 생성 실패면 null (연결 끊김은 그대로 던짐) */
+    private String streamAnswer(PreparedTurn turn, Consumer<String> onText) {
+        PlainTextDeltas deltas = new PlainTextDeltas();
+        long startedAt = System.nanoTime();
+        try {
+            String raw = answerGenerator.stream(prompt(turn), chunk -> {
+                String text = deltas.next(chunk);
+                if (!text.isEmpty()) {
+                    onText.accept(text);
+                }
+            });
+            String rest = deltas.flush();
+            if (!rest.isEmpty()) {
+                onText.accept(rest);
+            }
+            streamTimers.record(STAGE_ANSWER, startedAt);
+            return plainText(raw);
+        } catch (ChatStreamSink.ClientDisconnectedException e) {
+            streamTimers.recordFailure(STAGE_ANSWER, startedAt);
+            throw e;
+        } catch (RuntimeException e) {
+            streamTimers.recordFailure(STAGE_ANSWER, startedAt);
+            log.warn("챗봇 답변 생성 실패(스트리밍), 고정 문장으로 답함: conversationId={}, error={}",
+                    turn.conversationId(), e.toString());
+            return null;
+        }
+    }
+
+    private PreparedTurn prepare(StageTimers t, long memberId, UUID conversationId, String message, long startedAt) {
         String question = message.strip();
 
         boolean isNew = conversationId == null;
         UUID id = isNew ? UUID.randomUUID() : conversationId;
         List<ChatTurn> history = List.of();
         if (!isNew) {
-            history = timers.time(STAGE_HISTORY, () -> loadHistory(memberId, id));
+            history = t.time(STAGE_HISTORY, () -> loadHistory(memberId, id));
         }
 
         String searchText = searchText(history, question);
-        float[] queryVector = timers.time(STAGE_EMBEDDING, () -> embed(memberId, searchText));
+        float[] queryVector = t.time(STAGE_EMBEDDING, () -> embed(memberId, searchText));
 
         long searchStartedAt = System.nanoTime();
         // 대안 상품 검색(맞는 상품이 0개일 때만 한 번 더 부르는 DB 쿼리)도 상품 검색 단계에 넣는다
-        CompletableFuture<ProductSearch> productTask = async(() -> timers.time(STAGE_PRODUCT_SEARCH, () -> {
+        CompletableFuture<ProductSearch> productTask = async(() -> t.time(STAGE_PRODUCT_SEARCH, () -> {
             List<ProductHit> hits = searchRepository.findProducts(queryVector, productTopK, productMinSimilarity);
             return new ProductSearch(hits, alternatives(queryVector, hits));
         }));
         CompletableFuture<List<SpeciesHit>> speciesTask =
-                async(() -> timers.time(STAGE_SPECIES_SEARCH, () -> findSpecies(queryVector)))
+                async(() -> t.time(STAGE_SPECIES_SEARCH, () -> findSpecies(queryVector)))
                         .orTimeout(speciesSearchTimeout.toMillis(), TimeUnit.MILLISECONDS);
         // 상품 → 품종 순서로 결과 · 실패를 꺼낸다. 상품 검색이 실패하면 품종 검색을 기다리지 않고 바로 던진다
         ProductSearch found;
@@ -161,44 +285,39 @@ public class ChatbotService {
             found = result(productTask);
             species = result(speciesTask);
         } catch (RuntimeException | Error e) {
-            timers.recordFailure(STAGE_SEARCH, searchStartedAt);
+            t.recordFailure(STAGE_SEARCH, searchStartedAt);
             throw e;
         }
-        timers.record(STAGE_SEARCH, searchStartedAt);
+        t.record(STAGE_SEARCH, searchStartedAt);
         ChatSearchResult result = new ChatSearchResult(found.products(), species, found.alternatives());
+        return new PreparedTurn(memberId, id, isNew, question, history, result, startedAt);
+    }
 
-        String answer = null;
-        int llmCalls = 0;
-        if (answerGenerator.isConfigured()) {
-            llmCalls = 1;
-            List<ChatTurn> turns = history;
-            try {
-                answer = timers.time(STAGE_ANSWER,
-                        () -> plainText(answerGenerator.answer(promptFactory.create(question, turns, result))));
-            } catch (RuntimeException e) {
-                // 실패(시간 초과 등)도 outcome=failure로 남는다: 고정 문장으로 답하기 전에 사용자가 기다린 시간
-                log.warn("챗봇 답변 생성 실패, 고정 문장으로 답함: conversationId={}, error={}", id, e.toString());
-            }
-        }
-        boolean generated = answer != null;
-        if (!generated) {
-            answer = result.products().isEmpty() ? FALLBACK_WITHOUT_PRODUCTS : FALLBACK_WITH_PRODUCTS;
-        }
+    private ChatPrompt prompt(PreparedTurn turn) {
+        return promptFactory.create(turn.question(), turn.history(), turn.result());
+    }
 
-        String savedAnswer = answer;
-        timers.time(STAGE_SAVE, () -> transactionTemplate.execute(status -> {
-            if (isNew) {
-                conversationRepository.create(id, memberId);
+    // answer가 null이면(LLM 실패 · 키 없음) 고정 문장으로 저장한다
+    private SavedTurn save(StageTimers t, PreparedTurn turn, String generatedAnswer, int llmCalls, boolean streaming) {
+        boolean generated = generatedAnswer != null;
+        ChatSearchResult result = turn.result();
+        String answer = generated ? generatedAnswer
+                : result.products().isEmpty() ? FALLBACK_WITHOUT_PRODUCTS : FALLBACK_WITH_PRODUCTS;
+
+        Long messageId = t.time(STAGE_SAVE, () -> transactionTemplate.execute(status -> {
+            if (turn.isNew()) {
+                conversationRepository.create(turn.conversationId(), turn.memberId());
             }
-            conversationRepository.appendExchange(id, question, savedAnswer);
-            return null;
+            return conversationRepository.appendExchange(turn.conversationId(), turn.question(), answer);
         }));
 
-        log.info("챗봇 메시지: conversationId={}, memberId={}, elapsedMs={}, embeddingCalls=1, llmCalls={}, "
-                        + "answerGenerated={}, products={}, alternatives={}, species={}",
-                id, memberId, (System.nanoTime() - startedAt) / 1_000_000, llmCalls, generated,
-                result.products().size(), result.alternatives().size(), result.species().size());
-        return new ChatReply(id, answer, generated, result, cards(result, generated ? answer : null));
+        log.info("챗봇 메시지: conversationId={}, memberId={}, streaming={}, elapsedMs={}, embeddingCalls=1, "
+                        + "llmCalls={}, answerGenerated={}, products={}, alternatives={}, species={}",
+                turn.conversationId(), turn.memberId(), streaming, (System.nanoTime() - turn.startedAt()) / 1_000_000,
+                llmCalls, generated, result.products().size(), result.alternatives().size(), result.species().size());
+        ChatReply reply = new ChatReply(turn.conversationId(), answer, generated, result,
+                cards(result, generated ? answer : null));
+        return new SavedTurn(reply, messageId == null ? 0L : messageId);
     }
 
     private <T> CompletableFuture<T> async(Supplier<T> step) {

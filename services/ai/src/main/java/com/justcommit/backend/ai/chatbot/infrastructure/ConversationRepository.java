@@ -48,18 +48,27 @@ public class ConversationRepository {
         return turns;
     }
 
-    /** 질문 · 답변 한 쌍을 저장하고 대화의 마지막 시각을 바꾼다 */
-    public void appendExchange(UUID conversationId, String question, String answer) {
+    /** 질문 · 답변 한 쌍을 저장하고 대화의 마지막 시각을 바꾼다. 답변 메시지 ID를 돌려준다 (#635 스트림 끝 이벤트) */
+    public long appendExchange(UUID conversationId, String question, String answer) {
         jdbcClient.sql("""
                         INSERT INTO chat_message (conversation_id, role, content)
-                        VALUES (:id, 'USER', :question), (:id, 'ASSISTANT', :answer)
+                        VALUES (:id, 'USER', :question)
                         """)
                 .param("id", conversationId)
                 .param("question", question)
-                .param("answer", answer)
                 .update();
+        long answerId = jdbcClient.sql("""
+                        INSERT INTO chat_message (conversation_id, role, content)
+                        VALUES (:id, 'ASSISTANT', :answer)
+                        RETURNING id
+                        """)
+                .param("id", conversationId)
+                .param("answer", answer)
+                .query(Long.class)
+                .single();
         jdbcClient.sql("UPDATE chat_conversation SET updated_at = now() WHERE id = :id")
                 .param("id", conversationId)
                 .update();
+        return answerId;
     }
 }

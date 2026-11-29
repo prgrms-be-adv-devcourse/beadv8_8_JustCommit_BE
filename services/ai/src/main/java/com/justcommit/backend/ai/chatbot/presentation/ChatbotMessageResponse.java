@@ -1,6 +1,8 @@
 package com.justcommit.backend.ai.chatbot.presentation;
 
 import com.justcommit.backend.ai.chatbot.application.ChatSearchResult;
+import com.justcommit.backend.ai.chatbot.application.ChatSearchResult.ProductHit;
+import com.justcommit.backend.ai.chatbot.application.ChatSearchResult.SpeciesHit;
 import com.justcommit.backend.ai.chatbot.application.ChatbotService.ChatReply;
 import java.math.BigDecimal;
 import java.util.List;
@@ -20,9 +22,16 @@ public record ChatbotMessageResponse(
 
     public record ProductCard(long productId, String title, BigDecimal price, String thumbnailUrl, long speciesId,
             String speciesName) {
+        static ProductCard from(ProductHit p) {
+            return new ProductCard(p.productId(), p.title(), p.price(), p.thumbnailUrl(), p.speciesId(),
+                    p.speciesName());
+        }
     }
 
     public record SpeciesRef(int speciesId, String name) {
+        static SpeciesRef from(SpeciesHit s) {
+            return new SpeciesRef(s.speciesId(), s.name());
+        }
     }
 
     public static ChatbotMessageResponse from(ChatReply reply) {
@@ -31,10 +40,7 @@ public record ChatbotMessageResponse(
                 reply.conversationId(),
                 reply.answer(),
                 reply.answerGenerated(),
-                reply.cards().stream()
-                        .map(p -> new ProductCard(p.productId(), p.title(), p.price(), p.thumbnailUrl(),
-                                p.speciesId(), p.speciesName()))
-                        .toList(),
-                result.species().stream().map(s -> new SpeciesRef(s.speciesId(), s.name())).toList());
+                reply.cards().stream().map(ProductCard::from).toList(),
+                result.species().stream().map(SpeciesRef::from).toList());
     }
 }

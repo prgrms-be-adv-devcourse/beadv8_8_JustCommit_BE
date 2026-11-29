@@ -24,7 +24,7 @@
 | Gateway → 회원 탈퇴 (`POST users/me/withdrawal`) | 1초 / 20초 | 없음 | 504는 탈퇴 결과 불명 → 자동 재요청 안 함 (#407) |
 | Gateway → SSE | 타임아웃 끔 | 없음 | – |
 | Gateway → 택배 웹훅 | – / 5초 | 없음 | – |
-| Gateway → ai 챗봇 (`/api/v1/chatbot/**`) | 1초 / 20초 | 없음 | 504 (질문 · 답변 저장 여부 불명, 프론트는 같은 질문을 다시 보내도 됨) |
+| Gateway → ai 챗봇 (`/api/v1/chatbot/**`) | 1초 / 20초 | 없음 | 504 (질문 · 답변 저장 여부 불명, 프론트는 같은 질문을 다시 보내도 됨). 응답 제한은 응답 헤더가 올 때까지만 잼(SCG `NettyRoutingFilter`): 🟨 스트리밍(`messages/stream`)은 검색이 끝나면 헤더를 보내므로 그 뒤 답변 시간은 아래 ai 스트림 제한이 정함 |
 | Gateway → Redis (토큰 폐기 확인) | 명령 1초 | 없음 | Fail-closed: 503 (확인 못 한 토큰은 통과시키지 않음) |
 | Gateway → Redis (요청 수 제한) | 명령 1초 | 없음 | SCG 기본대로 통과 (제한 없이 진행) |
 | 내부 REST (기본) | 1초 / 3초 | 연결 실패만 1회 | 조회는 fallback, 돈 · 상태는 결과 불명 처리 |
@@ -41,6 +41,7 @@
 | ai → OpenAI 임베딩 (재임베딩 운영 API) | ⬜ 미정 (따로 설정 안 함) | ⬜ 미정 | ⬜ 미정 |
 | 🟨 ai 챗봇 품종 검색 (DB, 상품 검색과 동시에) | 2초(검색 시작부터, `custom.chatbot.species-search-timeout`, #636) | 없음 | 품종 검색 실패와 같은 응답(예외 그대로). 상품 검색이 실패하면 품종 검색을 기다리지 않고 상품 검색 오류로 바로 응답. 넘긴 쿼리는 DB에서 끝까지 돔 |
 | 🟨 ai → Claude Haiku (챗봇 답변) | 10초 | 없음 | 200 고정 문장 + 상품 카드 (`answerGenerated=false`). 최악 임베딩 3초 + 품종 검색 2초 + Haiku 10초로 Gateway 20초 안 |
+| 🟨 ai → Claude Haiku (챗봇 스트리밍 답변, #635) | 15초 (`custom.chatbot.anthropic.stream-timeout`) | 없음 | `done` 이벤트로 고정 문장 + 상품 카드. SSE 응답 전체는 30초(`custom.chatbot.stream.timeout`)에 끝내고, 그 뒤 조각을 못 보내면 생성을 멈추고 저장하지 않음 |
 | payment → 토스페이먼츠 | 3초 / 60초 | 없음 | 결과 불명 → `PENDING` 유지, 결제 조회로 `APPROVED`, `FAILED`, `REVIEW_REQUIRED` 중 하나로 확정 → [스케줄러 표](../reference/schedulers.md) |
 | market → 모의 택배사 | 3초 / 5초 | 10초 큐 + 건별 백오프 10초 → 30초 → 1분 고정, **포기 없음** | 배송 `READY` · `CANCEL_PENDING` 유지. 서킷 없음 |
 | market → 모의 택배사 (배송 조회) | 1초 / 2초 | 없음 | 남은 거리 · 지점 · 세부 단계만 null, 응답은 200 (DB 트랜잭션 밖에서 호출). 서킷 없음 |
