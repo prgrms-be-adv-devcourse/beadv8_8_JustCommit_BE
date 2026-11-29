@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doThrow;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import com.justcommit.backend.product.ProductStatus;
 import com.justcommit.backend.product.product.domain.Product;
 import com.justcommit.backend.product.product.infrastructure.ProductRepository;
+import com.justcommit.backend.product.search.application.ProductIndexService.ConsistencyResult;
 import com.justcommit.backend.product.search.application.ProductIndexService.RebuildResult;
 import com.justcommit.backend.product.search.application.ProductSearchIndex.BulkResult;
 import com.justcommit.backend.product.search.domain.SearchIndexJobPhase;
@@ -23,6 +25,7 @@ import com.justcommit.backend.product.species.domain.Species;
 import com.justcommit.backend.product.species.infrastructure.SpeciesRepository;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -201,6 +204,33 @@ class ProductIndexServiceTest {
         verify(searchIndex, never()).deleteIndex("products_v1");
         assertThat(result.caughtUp().failed()).isEqualTo(1);
         assertThat(result.previousDeleted()).isFalse();
+    }
+
+    @Test
+    @DisplayName("[#637] 정합성 점검 결과는 보낸 수가 아니라 실제로 반영된 수: 그사이 더 새 버전이 써져 건너뛴 건 · 실패한 건은 따로 셈")
+    void consistencyCheckCountsAppliedWrites() {
+        Product missing = product(1L);
+        Product rejected = product(2L);
+        Product deleted = product(3L);
+        Product deletedRaced = product(4L);
+        ReflectionTestUtils.setField(deleted, "status", ProductStatus.DELETED);
+        ReflectionTestUtils.setField(deletedRaced, "status", ProductStatus.DELETED);
+        given(productRepository.findByIdGreaterThanOrderByIdAsc(eq(0L), any(Limit.class)))
+                .willReturn(List.of(missing, rejected, deleted, deletedRaced));
+        given(productRepository.findByIdGreaterThanOrderByIdAsc(eq(4L), any(Limit.class))).willReturn(List.of());
+        // 1 · 2는 문서가 없어 다시 색인, 3 · 4는 삭제 상품인데 문서가 남아 삭제
+        given(searchIndex.versions(anyList())).willReturn(Map.of(3L, 1L, 4L, 1L));
+        given(searchIndex.bulk(anyList())).willReturn(new BulkResult(0, 0, 0));
+        // 삭제 2건 중 4는 읽은 뒤 이벤트 색인이 더 새 버전을 써 충돌, 색인 2건 중 2는 OpenSearch가 거절
+        given(searchIndex.bulk(argThat(writes -> writes != null && !writes.isEmpty() && writes.getFirst().isDelete())))
+                .willReturn(new BulkResult(1, 1, 0));
+        given(searchIndex.bulk(argThat(writes -> writes != null && !writes.isEmpty() && !writes.getFirst().isDelete())))
+                .willReturn(new BulkResult(1, 0, 1));
+
+        ConsistencyResult result = service.checkConsistency(IndexProgress.NONE);
+
+        assertThat(result).isEqualTo(new ConsistencyResult(4, 1, 1, 0, 1, 1));
+        assertThat(result.repaired()).isEqualTo(2);
     }
 
     private static Product product(Long id) {

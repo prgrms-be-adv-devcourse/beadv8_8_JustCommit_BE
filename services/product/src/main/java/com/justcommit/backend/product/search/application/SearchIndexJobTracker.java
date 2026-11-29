@@ -53,7 +53,7 @@ public class SearchIndexJobTracker {
         return false;
     }
 
-    // 작업 결과를 다루는 한 곳: 결과 로그 + 끝 이벤트 (#638 Slack 알림이 구독)
+    // 작업 결과를 다루는 한 곳: 결과 로그 + 끝 이벤트
     private void finished(Long jobId) {
         repository.findById(jobId).map(SearchIndexJobStatus::of).ifPresent(status -> {
             if (status.phase() == SearchIndexJobPhase.FAILED) {
