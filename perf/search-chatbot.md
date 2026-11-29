@@ -174,7 +174,7 @@ Redis가 아니라 파드 메모리에 둔 이유: ai는 Redis를 쓰지 않고,
 
 ### `vector_search` 느린 무리 확인 (2026-11-29)
 
-운영 Prometheus의 `ai_species_search_stage_seconds_bucket{stage="vector_search"}` 구간과 로컬 `ai_db`(품종 215개, pgvector 0.8.7) 재현으로 확인했다. 수정은 #698.
+운영 Prometheus의 `ai_species_search_stage_seconds_bucket{stage="vector_search"}` 구간과 로컬 `ai_db`(품종 215개, pgvector 0.8.7) 재현으로 확인했다. 수정은 아래 「수정 (#698)」.
 
 | 측정 | 빠른 무리 (≤ 35ms) | 느린 무리 (61 ~ 134ms) | p50 · p95 ms |
 |---|---|---|---|
@@ -204,6 +204,25 @@ Redis가 아니라 파드 메모리에 둔 이유: ai는 Redis를 쓰지 않고,
 
 - 대상: `SpeciesSearchQueryRepository.findSimilarSpecies`(품종 의미 검색 `vector_search`, 챗봇 `species_search`), 같은 모양의 `ChatSearchRepository.findProducts`(챗봇 `product_search`). `RecommendationQueryRepository`는 벡터를 CTE의 `AVG(embedding)`로 만들어 대상이 아니다
 - #634 빠른 요청이 27건까지 이어진 것은 요청이 커넥션 10개에 나뉘어 커넥션마다 10번째에 늦게 닿았기 때문으로 본다(확인 안 함)
+
+### 수정 (#698)
+
+두 쿼리 모두 질의 벡터를 문자열 + `CAST(:v AS vector)` 대신 `vector` 타입 파라미터(pgvector-java `PGvector`)로 넘긴다. 준비된 문장의 파라미터가 처음부터 `vector`라 일반 계획에서도 다시 변환할 것이 없다. `plan_cache_mode`는 DB 전체 설정이라 바꾸지 않았다.
+
+| 쿼리 | 바뀐 것 |
+|---|---|
+| `SpeciesSearchQueryRepository.findSimilarSpecies` | `CAST(:v AS vector)` 세 군데 → `:v`, `PGvector` |
+| `ChatSearchRepository.findProducts` | `CAST(:q AS vector)` 두 군데 → `:q`, `PGvector` |
+
+로컬 `ai_db`(품종 215개)에서 같은 커넥션 `PreparedStatement`로 20번 (PgJDBC 42.7.13, 질의 벡터는 몬스테라 품종 벡터):
+
+| 방법 | 1 ~ 9번째 ms | 10 ~ 20번째 ms |
+|---|---|---|
+| 수정 전 (문자열 + `CAST`) | 1.7 ~ 3.5 | 42.6 ~ 46.5 |
+| 수정 뒤 (`PGvector`) | 1.6 ~ 3.9 | 1.5 ~ 1.7 |
+
+- 테스트: `VectorQueryParameterTypeIntegrationTest`가 같은 커넥션에서 12번 실행한 뒤 `pg_prepared_statements`의 파라미터 타입이 `vector`인지 본다. 시간은 CI 기계마다 달라 재지 않는다. 수정 전에는 `character varying`이라 실패한다
+- 운영 재측정(배포 뒤 「다시 재기」와 같은 입력)은 아직 안 했다
 
 ### 다시 재기
 

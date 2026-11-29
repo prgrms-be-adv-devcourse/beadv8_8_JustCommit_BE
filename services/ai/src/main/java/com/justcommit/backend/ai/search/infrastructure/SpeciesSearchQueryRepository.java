@@ -1,12 +1,15 @@
 package com.justcommit.backend.ai.search.infrastructure;
 
+import com.pgvector.PGvector;
 import java.util.Collection;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-// 품종 의미 검색용 조회 (JDBC). 추천 쿼리(RecommendationQueryRepository)와 같은 방식: 유사도는 1 - 코사인 거리(<=>)
+// 품종 의미 검색용 조회 (JDBC). 추천 쿼리(RecommendationQueryRepository)와 같은 방식: 유사도는 1 - 코사인 거리(<=>).
+// 질의 벡터는 문자열이 아니라 vector 타입 파라미터(PGvector)로 넘긴다. 문자열 + CAST면 같은 커넥션에서 10번째 실행부터
+// 일반 계획이 1536차원 문자열을 행마다 다시 변환해 1 ~ 4ms가 40ms 안팎으로 느려진다 (#698, perf/search-chatbot.md)
 @Repository
 @RequiredArgsConstructor
 public class SpeciesSearchQueryRepository {
@@ -26,14 +29,14 @@ public class SpeciesSearchQueryRepository {
      */
     public List<SimilarSpecies> findSimilarSpecies(float[] queryVector, double minSimilarity, int limit) {
         return jdbcClient.sql("""
-                        SELECT s.id AS species_id, p.name, 1 - (s.embedding <=> CAST(:v AS vector)) AS similarity
+                        SELECT s.id AS species_id, p.name, 1 - (s.embedding <=> :v) AS similarity
                         FROM species_vector_store s
                         JOIN species_profile p ON p.species_id = s.id
-                        WHERE 1 - (s.embedding <=> CAST(:v AS vector)) >= :minSimilarity
-                        ORDER BY s.embedding <=> CAST(:v AS vector)
+                        WHERE 1 - (s.embedding <=> :v) >= :minSimilarity
+                        ORDER BY s.embedding <=> :v
                         LIMIT :limit
                         """)
-                .param("v", toVectorLiteral(queryVector))
+                .param("v", new PGvector(queryVector))
                 .param("minSimilarity", minSimilarity)
                 .param("limit", limit)
                 .query(SimilarSpecies.class)
@@ -59,17 +62,5 @@ public class SpeciesSearchQueryRepository {
                 .param("perSpecies", perSpecies)
                 .query(ActiveProduct.class)
                 .list();
-    }
-
-    // pgvector 문자열 형식 "[0.1,0.2,...]"
-    static String toVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 12).append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
-        }
-        return sb.append(']').toString();
     }
 }
