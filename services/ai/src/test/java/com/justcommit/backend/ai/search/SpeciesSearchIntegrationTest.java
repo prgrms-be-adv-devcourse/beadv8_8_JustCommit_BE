@@ -131,6 +131,18 @@ class SpeciesSearchIntegrationTest {
     }
 
     @Test
+    @DisplayName("[#612] 문장에 품종 이름이 있으면 유사도가 낮아도(최소 유사도 미만) 그 품종이 1순위, 나머지는 유사도 순")
+    void speciesNameInQueryComesFirst() throws Exception {
+        // 스킨답서스(111)는 질의 벡터와 유사도 0 → 이름이 없으면 결과에 없음
+        JsonNode items = json.readTree(search("스킨답서스 키우기 쉬워?", 3).body()).get("data").get("items");
+
+        assertThat(items.valueStream().map(i -> i.get("speciesId").asInt()).toList()).containsExactly(111, 93, 14);
+        assertThat(items.get(0).get("similarity").asDouble()).isEqualTo(0.0);
+        assertThat(productIds(items.get(0))).containsExactly(4001L);
+        assertThat(embedder.calls.get()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("[#634] 질문 임베딩 · 벡터 검색 · 상품 조회 · 전체를 단계별 Timer로, 임베딩이 실패하면 임베딩 · 전체가 실패로")
     void recordsStageTimers() throws Exception {
         List<String> stages = List.of(SpeciesSearchService.STAGE_EMBEDDING, SpeciesSearchService.STAGE_VECTOR_SEARCH,

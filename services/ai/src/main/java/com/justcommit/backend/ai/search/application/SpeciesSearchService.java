@@ -19,7 +19,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * 품종 의미 검색 (docs/flows/search-recommend.md 「품종 의미 검색」, ADR 0030).
- * 문장 → 질의 벡터(OpenAI) → species_vector_store에서 가까운 품종 → 상품 스냅샷에서 그 품종의 판매 중 상품
+ * 문장 → 질의 벡터(OpenAI) → species_vector_store에서 가까운 품종(문장에 이름이 있는 품종은 맨 앞, #612)
+ * → 상품 스냅샷에서 그 품종의 판매 중 상품
  *
  * <p>단계별 시간(#634)은 {@code ai.species_search.stage}: 질문 임베딩 · 벡터 검색 · 상품 조회 · 전체를 {@code outcome}
  * (success · failure)으로 나눠 남긴다. 입력 검증(400)에 걸린 요청은 남기지 않는다. 구간 범위 5ms ~ 5초 (임베딩 시간 초과 3초).
@@ -41,16 +42,19 @@ public class SpeciesSearchService {
 
     private final QueryEmbedder queryEmbedder;
     private final SpeciesSearchQueryRepository queryRepository;
+    private final SpeciesNameMatcher nameMatcher;
     private final double minSimilarity;
     private final StageTimers timers;
 
     public SpeciesSearchService(
             QueryEmbedder queryEmbedder,
             SpeciesSearchQueryRepository queryRepository,
+            SpeciesNameMatcher nameMatcher,
             @Value("${custom.species-search.min-similarity:0.35}") double minSimilarity,
             MeterRegistry meterRegistry) {
         this.queryEmbedder = queryEmbedder;
         this.queryRepository = queryRepository;
+        this.nameMatcher = nameMatcher;
         this.minSimilarity = minSimilarity;
         this.timers = new StageTimers(meterRegistry, METRIC, "품종 의미 검색 단계별 시간 (#634)",
                 List.of(STAGE_EMBEDDING, STAGE_VECTOR_SEARCH, STAGE_PRODUCT_LOOKUP, STAGE_TOTAL),
@@ -81,8 +85,12 @@ public class SpeciesSearchService {
         }
 
         long vectorAt = System.nanoTime();
-        List<SimilarSpecies> species = timers.time(STAGE_VECTOR_SEARCH,
-                () -> queryRepository.findSimilarSpecies(vector, minSimilarity, size));
+        // 이름 일치 우선 (#612): 질문에 품종 이름이 있으면 그 품종을 먼저, 나머지는 유사도 순
+        List<SimilarSpecies> species = timers.time(STAGE_VECTOR_SEARCH, () -> {
+            Map<Integer, Integer> nameMatched = nameMatcher.match(query);
+            return SpeciesNameMatcher.prioritize(
+                    queryRepository.findSimilarSpecies(vector, minSimilarity, size, nameMatched.keySet()), nameMatched);
+        });
 
         Map<Integer, List<Long>> products = new HashMap<>();
         for (ActiveProduct p : timers.time(STAGE_PRODUCT_LOOKUP, () -> queryRepository.findActiveProducts(
