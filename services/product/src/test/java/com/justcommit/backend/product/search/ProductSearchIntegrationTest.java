@@ -42,6 +42,7 @@ import java.math.BigDecimal;
 import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -535,7 +536,7 @@ class ProductSearchIntegrationTest {
         save(MONSTERA_ID, SELLER_ID, "몬스테라 점검 작업", "설명", ProductStatus.ACTIVE);
         index();
 
-        SearchIndexJobStatus done = jobService.requestConsistencyCheck();
+        SearchIndexJobStatus done = jobService.requestConsistencyCheck(LocalDateTime.of(2026, 11, 27, 4, 0));
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         while (!done.phase().isFinished() && System.nanoTime() < deadline) {
             Thread.sleep(100);

@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Limit;
@@ -175,37 +176,42 @@ public class ProductIndexService {
             }
             Map<Long, Long> indexed = searchIndex.versions(products.stream().map(Product::getId).toList());
             List<Product> toSave = new ArrayList<>();
-            List<Write> writes = new ArrayList<>();
+            List<Write> deletes = new ArrayList<>();
             for (Product product : products) {
                 Long version = indexed.get(product.getId());
                 if (product.getStatus() == ProductStatus.DELETED) {
                     if (version != null) {
-                        writes.add(Write.delete(product.getId(), product.getVersion()));
+                        deletes.add(Write.delete(product.getId(), product.getVersion()));
                     }
                 } else if (version == null || version < product.getVersion()) {
                     toSave.add(product);
                 }
             }
-            int batchDeleted = writes.size();
             Map<Long, List<String>> aliases = toSave.isEmpty() ? Map.of() : aliasesBySpecies(toSave);
-            for (Product product : toSave) {
-                writes.add(Write.save(ProductDocument.of(product,
-                        aliases.getOrDefault(product.getSpecies().getId(), List.of())), product.getVersion()));
-            }
-            BulkResult result = searchIndex.bulk(writes);
-            if (!writes.isEmpty()) {
+            List<Write> saves = toSave.stream()
+                    .map(product -> Write.save(ProductDocument.of(product,
+                            aliases.getOrDefault(product.getSpecies().getId(), List.of())), product.getVersion()))
+                    .toList();
+            // 지표에 실제로 반영된 수를 종류별로 남기려고 삭제 · 색인을 따로 보낸다 (어긋난 문서가 있을 때만 요청이 나감)
+            BulkResult deleteResult = searchIndex.bulk(deletes);
+            BulkResult saveResult = searchIndex.bulk(saves);
+            int sent = deletes.size() + saves.size();
+            if (sent > 0) {
                 // 어긋난 원인을 찾을 때 리스너 실패 로그 · DLT · Outbox FAILED와 맞춰 볼 id
-                log.warn("검색 정합성 점검: 어긋난 상품 문서 고침 (다시 색인 {}, 삭제 {}): productIds={}",
-                        toSave.size(), batchDeleted, writes.stream().map(Write::productId).toList());
+                log.warn("검색 정합성 점검: 어긋난 상품 문서 고침 (다시 색인 {}/{}, 삭제 {}/{}, 반영/보냄): productIds={}",
+                        saveResult.applied(), saves.size(), deleteResult.applied(), deletes.size(),
+                        Stream.concat(deletes.stream(), saves.stream()).map(Write::productId).toList());
             }
             compared += products.size();
-            reindexed += toSave.size();
-            deleted += batchDeleted;
-            skipped += result.skipped();
-            failed += result.failed();
+            reindexed += saveResult.applied();
+            deleted += deleteResult.applied();
+            skipped += deleteResult.skipped() + saveResult.skipped();
+            int batchFailed = deleteResult.failed() + saveResult.failed();
+            failed += batchFailed;
             lastId = products.getLast().getId();
             // 비교 수 · 그중 맞아서(또는 더 새 버전이 이미 있어) 그대로 둔 수 · 고치다 실패한 수 + 하트비트
-            progress.batch(products.size(), products.size() - writes.size() + result.skipped(), result.failed());
+            progress.batch(products.size(),
+                    products.size() - sent + deleteResult.skipped() + saveResult.skipped(), batchFailed);
         }
 
         long lastDocId = 0;
@@ -227,7 +233,7 @@ public class ProductIndexService {
                 log.warn("검색 정합성 점검: DB에 없는 상품의 문서 {}건 삭제: productIds={}",
                         writes.size(), writes.stream().map(Write::productId).toList());
             }
-            orphans += writes.size();
+            orphans += result.applied();
             skipped += result.skipped();
             failed += result.failed();
             lastDocId = documents.getLast().productId();
@@ -311,15 +317,16 @@ public class ProductIndexService {
     }
 
     /**
-     * 정합성 점검 결과. compared는 비교한 DB 상품 수, reindexed · deleted · orphansDeleted는 고치려고 보낸 수
-     * (다시 색인 · 삭제 상품 문서 삭제 · DB에 없는 상품 문서 삭제), 그중 skipped는 더 새 버전이 이미 있어 건너뛴 수, failed는 실패한 수
+     * 정합성 점검 결과. compared는 비교한 DB 상품 수, reindexed · deleted · orphansDeleted는 실제로 반영된 수
+     * (다시 색인 · 삭제 상품 문서 삭제 · DB에 없는 상품 문서 삭제). 고치려고 보냈지만 그사이 이벤트 색인이 더 새 버전을 써서
+     * 건너뛴 수는 skipped, OpenSearch가 거절한 수는 failed로 따로 센다 (reindexed 등에 들어가지 않음)
      */
     public record ConsistencyResult(int compared, int reindexed, int deleted, int orphansDeleted, int skipped,
                                     int failed) {
 
         // 실제로 고친 문서 수
         public int repaired() {
-            return reindexed + deleted + orphansDeleted - skipped - failed;
+            return reindexed + deleted + orphansDeleted;
         }
     }
 

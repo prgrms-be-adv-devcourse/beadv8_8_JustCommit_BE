@@ -28,7 +28,7 @@
 | `PRODUCT_RESERVATION` | orderId별 예약 기록 (orderId 기본키, 해제되면 `RELEASED`) |
 | `IMAGE_REVIEW` | 검수 버전별 단계 결과 · 판정 · 관리자 판단 · 이의 신청 메모 |
 | `MEMBER_REPLICA` | 회원 복제본 |
-| `SEARCH_INDEX_JOB` | 상품 검색 전체 색인 · 무중단 재색인 작업 기록 (단계 · 처리 수 · 하트비트, 끝나지 않은 행은 하나만 = 서버 간 잠금) |
+| `SEARCH_INDEX_JOB` | 상품 검색 전체 색인 · 무중단 재색인 · 정합성 점검 작업 기록 (단계 · 처리 수 · 하트비트, 끝나지 않은 행은 하나만 = 서버 간 잠금, 정합성 점검은 회차(`scheduled_for`)마다 하나만) |
 | `OUTBOX_EVENT` | 발행 대기 이벤트 (`common-messaging-outbox`, Flyway V9) |
 
 ## 외부 API

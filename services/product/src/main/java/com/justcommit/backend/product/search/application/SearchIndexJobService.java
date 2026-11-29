@@ -94,18 +94,20 @@ public class SearchIndexJobService {
 
     /**
      * 정합성 점검 등록 (#637, 스케줄러가 부름): 재색인과 같은 작업 행 잠금이라 다른 색인 작업이 돌고 있으면 409로 등록하지 않는다.
+     * 같은 회차(scheduledFor)가 이미 등록됐어도 409: 앞 파드가 점검을 끝낸 뒤 늦게 깬 파드가 다시 훑지 않게 (회차 유니크).
      * 점검은 수 분 걸릴 수 있어 스케줄러 스레드(Outbox 재전송과 같이 씀)를 잡지 않게 재색인 실행자에서 돈다
      */
-    public SearchIndexJobStatus requestConsistencyCheck() {
+    public SearchIndexJobStatus requestConsistencyCheck(LocalDateTime scheduledFor) {
         failStaleJobs();
-        SearchIndexJob job = register(SearchIndexJob.queued(SearchIndexJobType.CONSISTENCY_CHECK, worker, now()));
+        SearchIndexJob job = register(SearchIndexJob.scheduled(SearchIndexJobType.CONSISTENCY_CHECK, worker,
+                scheduledFor, now()));
         try {
             executor.execute(() -> runConsistencyCheck(job.getId()));
         } catch (TaskRejectedException e) {
             tracker.fail(job.getId(), "실행자가 아직 이전 작업을 실행 중이라 시작하지 못함");
             throw new BusinessException(ProductErrorCode.SEARCH_INDEXING_IN_PROGRESS);
         }
-        log.info("상품 검색 정합성 점검 등록: jobId={}, worker={}", job.getId(), worker);
+        log.info("상품 검색 정합성 점검 등록: jobId={}, worker={}, scheduledFor={}", job.getId(), worker, scheduledFor);
         return SearchIndexJobStatus.of(job);
     }
 
