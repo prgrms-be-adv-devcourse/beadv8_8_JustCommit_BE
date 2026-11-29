@@ -102,9 +102,22 @@ class ChatbotIntegrationTest {
         final AtomicBoolean failingAfterFirstDelta = new AtomicBoolean();
         // 첫 조각을 보낸 뒤 클라이언트가 끊을 때까지 조각을 계속 보냄 (연결 끊김 테스트)
         final AtomicBoolean endless = new AtomicBoolean();
+        // 조각을 다 보낸 뒤 글 없는 이벤트(끝 · ping)만 이어짐: 클라이언트가 마지막 조각 뒤에 끊는 테스트
+        final AtomicBoolean trailingEvents = new AtomicBoolean();
+        final java.util.concurrent.CountDownLatch lastDeltaSent = new java.util.concurrent.CountDownLatch(1);
 
         @Override
-        public String stream(ChatPrompt prompt, java.util.function.Consumer<String> onDelta) {
+        public String stream(ChatPrompt prompt, java.util.function.Consumer<String> onDelta, Runnable onEvent) {
+            if (trailingEvents.get()) {
+                prompts.add(prompt);
+                STREAM_CHUNKS.forEach(onDelta);
+                lastDeltaSent.countDown();
+                for (int i = 0; i < 200; i++) {
+                    sleep(50);
+                    onEvent.run();   // 끊긴 것을 알아채면 예외 → 여기서 빠져나감
+                }
+                return String.join("", STREAM_CHUNKS);
+            }
             if (endless.get()) {
                 prompts.add(prompt);
                 onDelta.accept("그늘 ");
@@ -158,6 +171,8 @@ class ChatbotIntegrationTest {
     @Autowired FakeAnswerGenerator answerGenerator;
     @Autowired JdbcClient jdbcClient;
     @Autowired MeterRegistry meterRegistry;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+    @Autowired com.justcommit.backend.ai.chatbot.infrastructure.ConversationRepository conversationRepository;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final JsonMapper json = JsonMapper.builder().build();
@@ -515,6 +530,72 @@ class ChatbotIntegrationTest {
         }
         assertThat(streamFailures(ChatbotService.STAGE_TOTAL)).isEqualTo(totalFailures + 1);
         assertThat(jdbcClient.sql("SELECT count(*) FROM chat_conversation").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    @DisplayName("[#635] 클라이언트가 마지막 조각을 받은 뒤 끝 이벤트 전에 끊으면, 조각이 없는 동안 연결을 확인해 대화를 저장하지 않는다")
+    void streamSavesNothingWhenClientDisconnectsAfterLastDelta() throws Exception {
+        answerGenerator.trailingEvents.set(true);
+        try {
+            long totalFailures = streamFailures(ChatbotService.STAGE_TOTAL);
+
+            HttpResponse<java.io.InputStream> response = http.send(streamRequest(MEMBER_A, null, "어두운 방에서 키울 식물"),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            try (var reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(response.body(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null && !line.equals("event:delta")) {
+                    // 첫 답변 조각까지 읽고, 서버가 마지막 조각까지 보낸 뒤 끊는다
+                }
+                assertThat(answerGenerator.lastDeltaSent.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            }
+
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (streamFailures(ChatbotService.STAGE_TOTAL) == totalFailures && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(streamFailures(ChatbotService.STAGE_TOTAL)).isEqualTo(totalFailures + 1);
+            assertThat(jdbcClient.sql("SELECT count(*) FROM chat_conversation").query(Integer.class).single()).isZero();
+        } finally {
+            answerGenerator.trailingEvents.set(false);
+        }
+    }
+
+    @Test
+    @DisplayName("[#635] 같은 대화의 저장이 동시에 오면 대화 행 잠금으로 차례로 저장돼 질문 · 답변 순서가 섞이지 않는다")
+    void sameConversationSavesAreSerialized() throws Exception {
+        java.util.UUID conversationId = java.util.UUID.randomUUID();
+        jdbcClient.sql("INSERT INTO chat_conversation (id, member_id) VALUES (:id, 1)").param("id", conversationId).update();
+        java.util.concurrent.CountDownLatch firstSaved = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseFirst = new java.util.concurrent.CountDownLatch(1);
+
+        var first = java.util.concurrent.CompletableFuture.runAsync(() -> transactionTemplate.executeWithoutResult(status -> {
+            conversationRepository.appendExchange(conversationId, "질문 A", "답변 A");
+            firstSaved.countDown();
+            await(releaseFirst);
+        }));
+        assertThat(firstSaved.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        var second = java.util.concurrent.CompletableFuture.runAsync(() -> transactionTemplate.executeWithoutResult(
+                status -> conversationRepository.appendExchange(conversationId, "질문 B", "답변 B")));
+
+        // 첫 저장이 커밋하기 전에는 두 번째 저장이 대화 행 잠금에서 기다린다
+        Thread.sleep(300);
+        assertThat(second).isNotDone();
+        releaseFirst.countDown();
+        first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        second.get(5, java.util.concurrent.TimeUnit.SECONDS);
+
+        assertThat(messages(conversationId.toString()))
+                .containsExactly("USER:질문 A", "ASSISTANT:답변 A", "USER:질문 B", "ASSISTANT:답변 B");
+    }
+
+    private static void await(java.util.concurrent.CountDownLatch latch) {
+        try {
+            assertThat(latch.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

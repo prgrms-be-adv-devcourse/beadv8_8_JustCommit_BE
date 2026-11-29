@@ -14,6 +14,15 @@ public interface ChatStreamSink {
     /** 대화 기록을 저장한 뒤: 최종 답변 · 상품 카드 · 저장한 답변 메시지 ID */
     void done(ChatReply reply, long messageId);
 
+    /**
+     * 조각이 없는 구간의 연결 확인 (화면에 안 보이는 SSE 주석 한 줄). 끊겼으면 ClientDisconnectedException.
+     * 끊긴 뒤 첫 쓰기는 TCP 버퍼에 들어가 성공할 수 있어, 조각이 없는 동안 주기적으로 부르고 저장 직전에도 부른다
+     */
+    void ping();
+
+    /** 응답이 끝났으면(시간 초과 · 오류 · 연결 끊김을 알아챔) false. 쓰지 않고 상태만 본다 */
+    boolean isOpen();
+
     /** 스트림을 시작한 뒤 생긴 서버 오류 (저장 실패 등). 이미 200을 보냈으므로 상태 코드 대신 이벤트로 알린다 */
     void error(ChatbotErrorCode code);
 

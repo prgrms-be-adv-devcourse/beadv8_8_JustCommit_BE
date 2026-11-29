@@ -48,6 +48,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 첫 글자가 화면에 갈 때까지를 {@code first_delta}로 남긴다: LLM 조각이면 success, 답변 생성 실패로 고정 문장이 첫 글자면 failure.
  * 검색까지({@link #prepareStream})는 요청 스레드에서 해서 404 · 403 · 503은 기존 API와 같은 HTTP 응답이 되고,
  * 답변 생성 · 저장({@link #stream})만 스트림으로 보낸다. 클라이언트가 중간에 끊으면 LLM 호출을 멈추고 대화를 저장하지 않는다.
+ * 조각이 없는 구간(첫 조각 전 · 마지막 조각 뒤)도 LLM 이벤트마다 응답 상태를 보고 1초마다 SSE 주석으로 연결을 확인하며,
+ * 저장 직전에 한 번 더 확인한다. 끝 이벤트 쓰기는 저장 뒤라, 저장 직후 끊긴 경우만 대화가 남는다.
  */
 @Slf4j
 @Service
@@ -68,6 +70,8 @@ public class ChatbotService {
     public static final String STAGE_TOTAL = "total";
     public static final String STREAM_METRIC = "ai.chatbot.stream.stage";
     public static final String STAGE_FIRST_DELTA = "first_delta";
+    // 조각이 없는 동안 연결을 확인하는 간격 (SSE 주석 한 줄). 끊긴 뒤 첫 쓰기는 성공할 수 있어 두 번째 쓰기에서 알아챔
+    static final Duration STREAM_PING_INTERVAL = Duration.ofSeconds(1);
 
     private final ConversationRepository conversationRepository;
     private final ChatSearchRepository searchRepository;
@@ -200,18 +204,15 @@ public class ChatbotService {
             boolean[] firstSent = {false};
             if (answerGenerator.isConfigured()) {
                 llmCalls = 1;
-                answer = streamAnswer(turn, text -> {
-                    sink.delta(text);
+                answer = streamAnswer(turn, sink, () -> {
                     if (!firstSent[0]) {
                         firstSent[0] = true;
                         streamTimers.record(STAGE_FIRST_DELTA, turn.startedAt());
                     }
                 });
             }
-            if (!firstSent[0]) {
-                // 키 없음 · 첫 조각 전 실패: 끝 이벤트의 고정 문장이 첫 글자
-                streamTimers.recordFailure(STAGE_FIRST_DELTA, turn.startedAt());
-            }
+            // 저장 직전 연결 확인: 이미 끊겼으면 저장하지 않는다
+            ensureOpen(sink);
             SavedTurn saved = save(streamTimers, turn, answer, llmCalls, true);
             try {
                 sink.done(saved.reply(), saved.messageId());
@@ -220,6 +221,10 @@ public class ChatbotService {
                 log.info("챗봇 스트림 끝 이벤트 전달 실패(저장은 됨): conversationId={}", turn.conversationId());
                 streamTimers.recordFailure(STAGE_TOTAL, turn.startedAt());
                 return;
+            }
+            if (!firstSent[0]) {
+                // 키 없음 · 첫 조각 전 실패: 끝 이벤트의 고정 문장이 첫 글자 (저장 · 끝 이벤트 쓰기가 끝난 시각까지)
+                streamTimers.recordFailure(STAGE_FIRST_DELTA, turn.startedAt());
             }
             streamTimers.record(STAGE_TOTAL, turn.startedAt());
         } catch (ChatStreamSink.ClientDisconnectedException e) {
@@ -237,21 +242,41 @@ public class ChatbotService {
         }
     }
 
-    /** 답변 조각을 마크다운 강조를 지워 넘기고 전체 답변을 돌려준다. 생성 실패면 null (연결 끊김은 그대로 던짐) */
-    private String streamAnswer(PreparedTurn turn, Consumer<String> onText) {
+    // 응답이 이미 끝났으면(시간 초과 · 오류) 쓰지 않고, 아니면 SSE 주석으로 확인. 끊겼으면 ClientDisconnectedException
+    private static void ensureOpen(ChatStreamSink sink) {
+        if (!sink.isOpen()) {
+            throw new ChatStreamSink.ClientDisconnectedException(null);
+        }
+        sink.ping();
+    }
+
+    /**
+     * 답변 조각을 마크다운 강조를 지워 보내고 전체 답변을 돌려준다. 생성 실패면 null (연결 끊김은 그대로 던짐).
+     * 조각이 없는 LLM 이벤트에서도 응답 상태를 보고, 마지막 쓰기에서 STREAM_PING_INTERVAL이 지났으면 연결을 확인한다
+     */
+    private String streamAnswer(PreparedTurn turn, ChatStreamSink sink, Runnable onFirstText) {
         PlainTextDeltas deltas = new PlainTextDeltas();
         long startedAt = System.nanoTime();
-        try {
-            String raw = answerGenerator.stream(prompt(turn), chunk -> {
-                String text = deltas.next(chunk);
-                if (!text.isEmpty()) {
-                    onText.accept(text);
-                }
-            });
-            String rest = deltas.flush();
-            if (!rest.isEmpty()) {
-                onText.accept(rest);
+        long[] lastWrite = {startedAt};
+        Consumer<String> send = text -> {
+            if (!text.isEmpty()) {
+                sink.delta(text);
+                lastWrite[0] = System.nanoTime();
+                onFirstText.run();
             }
+        };
+        Runnable onEvent = () -> {
+            if (!sink.isOpen()) {
+                throw new ChatStreamSink.ClientDisconnectedException(null);
+            }
+            if (System.nanoTime() - lastWrite[0] >= STREAM_PING_INTERVAL.toNanos()) {
+                sink.ping();
+                lastWrite[0] = System.nanoTime();
+            }
+        };
+        try {
+            String raw = answerGenerator.stream(prompt(turn), chunk -> send.accept(deltas.next(chunk)), onEvent);
+            send.accept(deltas.flush());
             streamTimers.record(STAGE_ANSWER, startedAt);
             return plainText(raw);
         } catch (ChatStreamSink.ClientDisconnectedException e) {
@@ -259,6 +284,10 @@ public class ChatbotService {
             throw e;
         } catch (RuntimeException e) {
             streamTimers.recordFailure(STAGE_ANSWER, startedAt);
+            if (!sink.isOpen()) {
+                // 응답 시간 초과 · 연결 끊김으로 LLM 스트림이 깨진 경우: 고정 문장으로 저장하지 않고 끊김으로
+                throw new ChatStreamSink.ClientDisconnectedException(e);
+            }
             log.warn("챗봇 답변 생성 실패(스트리밍), 고정 문장으로 답함: conversationId={}, error={}",
                     turn.conversationId(), e.toString());
             return null;

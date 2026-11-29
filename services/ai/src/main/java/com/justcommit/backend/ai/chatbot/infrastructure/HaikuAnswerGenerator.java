@@ -78,15 +78,17 @@ public class HaikuAnswerGenerator implements AnswerGenerator {
     }
 
     @Override
-    public String stream(ChatPrompt prompt, Consumer<String> onDelta) {
+    public String stream(ChatPrompt prompt, Consumer<String> onDelta, Runnable onEvent) {
         if (client == null) {
             throw new IllegalStateException("ANTHROPIC_API_KEY가 없어 답변을 만들 수 없음");
         }
         StringBuilder text = new StringBuilder();
         AtomicReference<StopReason> stopReason = new AtomicReference<>();
-        // try-with-resources: onDelta가 던지면(클라이언트 연결 끊김) 스트림을 닫아 생성을 멈춘다
+        // try-with-resources: onDelta · onEvent가 던지면(클라이언트 연결 끊김) 스트림을 닫아 생성을 멈춘다
         try (StreamResponse<RawMessageStreamEvent> response = client.messages().createStreaming(request(prompt), streamOptions)) {
             response.stream().forEach(event -> {
+                // 생각 조각 · ping처럼 글이 없는 이벤트에서도 연결 확인 (첫 글 전 · 마지막 글 뒤)
+                onEvent.run();
                 event.contentBlockDelta()
                         .flatMap(delta -> delta.delta().text())
                         .map(delta -> delta.text())

@@ -15,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import reactor.util.function.Tuple2;
+import reactor.util.function.Tuples;
 
 /**
  * 챗봇 스트리밍(#635): Gateway가 ai의 SSE를 모아 두지 않고 조각마다 바로 넘기는지.
@@ -57,13 +58,14 @@ class ChatbotStreamRouteIntegrationTest extends GatewayIntegrationTest {
         .expectHeader().valueEquals("X-Accel-Buffering", "no")
         .returnResult(String.class)
         .getResponseBody()
-        .elapsed()
+        // 조각마다 요청 시작부터 도착까지 (elapsed()는 응답 헤더를 받은 뒤부터라 헤더까지 모아 보내면 못 잡음)
+        .map(chunk -> Tuples.of((System.nanoTime() - startedAt) / 1_000_000, chunk))
         .collectList()
         .block(Duration.ofSeconds(15));
     long totalMillis = (System.nanoTime() - startedAt) / 1_000_000;
 
     assertThat(chunks).hasSizeGreaterThan(1);
-    // 첫 조각은 전체 시간보다 한참 먼저 도착해야 함 (모아 두면 첫 조각 시각 ≈ 전체 시간)
+    // 첫 조각은 전체 시간보다 한참 먼저 도착해야 함 (모아 두면 첫 조각 시각 ≈ 전체 시간). 둘 다 요청 시작 기준
     long firstArrivedAt = chunks.getFirst().getT1();
     assertThat(totalMillis).isGreaterThanOrEqualTo(2_000);
     assertThat(firstArrivedAt).isLessThan(totalMillis - 1_500);

@@ -48,8 +48,15 @@ public class ConversationRepository {
         return turns;
     }
 
-    /** 질문 · 답변 한 쌍을 저장하고 대화의 마지막 시각을 바꾼다. 답변 메시지 ID를 돌려준다 (#635 스트림 끝 이벤트) */
+    /**
+     * 질문 · 답변 한 쌍을 저장하고 대화의 마지막 시각을 바꾼다. 답변 메시지 ID를 돌려준다 (#635 스트림 끝 이벤트).
+     * 트랜잭션 안에서 불러야 한다: 먼저 대화 행을 UPDATE해 잠가, 같은 대화의 다른 저장이 질문 · 답변 사이에 끼지 않게 한다
+     * (끼면 ID 순서가 질문 A → 질문 B → 답변 A가 되어 {@link #findRecentTurns}가 섞인 문맥을 읽음)
+     */
     public long appendExchange(UUID conversationId, String question, String answer) {
+        jdbcClient.sql("UPDATE chat_conversation SET updated_at = now() WHERE id = :id")
+                .param("id", conversationId)
+                .update();
         jdbcClient.sql("""
                         INSERT INTO chat_message (conversation_id, role, content)
                         VALUES (:id, 'USER', :question)
@@ -57,7 +64,7 @@ public class ConversationRepository {
                 .param("id", conversationId)
                 .param("question", question)
                 .update();
-        long answerId = jdbcClient.sql("""
+        return jdbcClient.sql("""
                         INSERT INTO chat_message (conversation_id, role, content)
                         VALUES (:id, 'ASSISTANT', :answer)
                         RETURNING id
@@ -66,9 +73,5 @@ public class ConversationRepository {
                 .param("answer", answer)
                 .query(Long.class)
                 .single();
-        jdbcClient.sql("UPDATE chat_conversation SET updated_at = now() WHERE id = :id")
-                .param("id", conversationId)
-                .update();
-        return answerId;
     }
 }
