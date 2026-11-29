@@ -1,0 +1,47 @@
+{
+  "start": "2026-11-29T16:34:19+09:00",
+  "end": "2026-11-29T16:43:19+09:00",
+  "results": {
+    "chatbot": {
+      "counts": {
+        "answer": 37.22145,
+        "embedding": 37.22145,
+        "history": 2.067858333333333,
+        "product_search": 37.22145,
+        "save": 37.22145,
+        "search": 37.22145,
+        "species_search": 37.22145,
+        "total": 37.22145
+      },
+      "p50": {
+        "species_search": 0.027962026,
+        "total": 1.58078657375,
+        "answer": 1.4714239806666667,
+        "embedding": 0.005,
+        "history": 0.005,
+        "product_search": 0.027962026,
+        "save": 0.003913043478260869,
+        "search": 0.033554431
+      },
+      "p95": {
+        "answer": 2.5411889821000004,
+        "embedding": 0.6442450930000001,
+        "history": 0.0096468979,
+        "product_search": 0.06934582610000002,
+        "save": 0.023488102000000007,
+        "search": 0.13869165120000004,
+        "species_search": 0.11632203020000004,
+        "total": 2.9348943172000004
+      },
+      "fail_counts": {},
+      "fail_p95": {},
+      "http_p50": 1.5773886380033573,
+      "http_p95": 2.7559373467,
+      "slowest": "answer"
+    },
+    "embedding_cache": {
+      "hit": 20.25,
+      "miss": 20.25
+    }
+  }
+}
