@@ -171,7 +171,7 @@ public class SearchIndexJobService {
             count("orphan_deleted", result.orphansDeleted());
             count("failed", result.failed());
             if (result.failed() > 0) {
-                // 일부만 고쳤으면 실패로 남겨 알림(#638)에서 보이게. 고친 것은 그대로 반영돼 있고 다음 점검이 나머지를 다시 시도
+                // 일부만 고쳤으면 실패로 남겨 작업 조회 · 로그에서 보이게. 고친 것은 그대로 반영돼 있고 다음 점검이 나머지를 다시 시도
                 tracker.fail(jobId, "정합성 점검 중 " + result.failed() + "건을 고치지 못함 (로그 확인, 다음 점검에서 다시 시도)");
             } else {
                 tracker.complete(jobId, null);
