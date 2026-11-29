@@ -236,6 +236,17 @@ class SpeciesSearchIntegrationTest {
         assertThat(http.send(recommend, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
     }
 
+    @Test
+    @DisplayName("[#612] 이름이 맞은 품종이 size보다 많으면 긴 이름이 맞은 품종이 남는다 (유사도가 낮아도, LIMIT 전에 정렬)")
+    void longerMatchedNameSurvivesLimit() throws Exception {
+        // 몬스테라(4자, 유사도 0.707) · 스킨답서스(5자, 유사도 0) 둘 다 이름 일치
+        JsonNode one = json.readTree(search("몬스테라와 스킨답서스 비교", 1).body()).get("data").get("items");
+        assertThat(one.valueStream().map(i -> i.get("speciesId").asInt()).toList()).containsExactly(111);
+
+        JsonNode two = json.readTree(search("몬스테라와 스킨답서스 비교", 2).body()).get("data").get("items");
+        assertThat(two.valueStream().map(i -> i.get("speciesId").asInt()).toList()).containsExactly(111, 62);
+    }
+
     private HttpResponse<String> search(String query, int size) throws Exception {
         String q = URLEncoder.encode(query, StandardCharsets.UTF_8);
         return http.send(HttpRequest.newBuilder(URI.create(base() + "?query=" + q + "&size=" + size)).GET().build(),

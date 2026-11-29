@@ -4,6 +4,7 @@ import com.pgvector.PGvector;
 import java.sql.Types;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -33,23 +34,31 @@ public class SpeciesSearchQueryRepository {
      * 전체 비교(Seq Scan)로 돈다. 품종 215개라 몇 ms이고 결과도 정확하다 (#636 EXPLAIN, perf/search-chatbot.md 「HNSW 확인」).
      * 품종 이름은 프로필(species_profile)에서 읽고, 프로필이 없는 벡터는 뺀다.
      *
-     * <p>nameMatchedIds(질문에 이름이 들어 있는 품종, #612)는 최소 유사도 아래여도 넣고 맨 앞에 둔다.
-     * 그 안의 순서는 호출하는 쪽이 정한다 (SpeciesNameMatcher.prioritize). 질의 벡터처럼 배열도 타입 있는 파라미터로 넘긴다
+     * <p>nameMatched(질문에 이름이 들어 있는 품종 → 맞은 이름 길이, #612, SpeciesNameMatcher.match)는 최소 유사도 아래여도 넣고,
+     * 맞은 이름이 긴 품종부터 맨 앞에 둔다(같은 길이 · 이름 불일치는 유사도 순). LIMIT 전에 정렬해야 이름 일치 품종이 limit보다 많아도
+     * 긴 이름이 잘리지 않는다. 질의 벡터처럼 배열도 타입 있는 파라미터로 넘긴다
      */
     public List<SimilarSpecies> findSimilarSpecies(float[] queryVector, double minSimilarity, int limit,
-            Collection<Integer> nameMatchedIds) {
-        SqlParameterValue ids = new SqlParameterValue(Types.ARRAY, nameMatchedIds.toArray(new Integer[0]));
+            Map<Integer, Integer> nameMatched) {
+        List<Map.Entry<Integer, Integer>> matched = List.copyOf(nameMatched.entrySet());
+        SqlParameterValue ids = new SqlParameterValue(Types.ARRAY,
+                matched.stream().map(Map.Entry::getKey).toArray(Integer[]::new));
+        SqlParameterValue lengths = new SqlParameterValue(Types.ARRAY,
+                matched.stream().map(Map.Entry::getValue).toArray(Integer[]::new));
         return jdbcClient.sql("""
                         SELECT s.id AS species_id, p.name, 1 - (s.embedding <=> :v) AS similarity
                         FROM species_vector_store s
                         JOIN species_profile p ON p.species_id = s.id
-                        WHERE 1 - (s.embedding <=> :v) >= :minSimilarity OR s.id = ANY(:nameMatchedIds)
-                        ORDER BY s.id = ANY(:nameMatchedIds) DESC, s.embedding <=> :v
+                        LEFT JOIN unnest(CAST(:nameMatchedIds AS int[]), CAST(:nameMatchedLengths AS int[])) AS m(species_id, name_length)
+                            ON m.species_id = s.id
+                        WHERE 1 - (s.embedding <=> :v) >= :minSimilarity OR m.species_id IS NOT NULL
+                        ORDER BY COALESCE(m.name_length, 0) DESC, s.embedding <=> :v
                         LIMIT :limit
                         """)
                 .param("v", new PGvector(queryVector))
                 .param("minSimilarity", minSimilarity)
                 .param("nameMatchedIds", ids)
+                .param("nameMatchedLengths", lengths)
                 .param("limit", limit)
                 .query(SimilarSpecies.class)
                 .list();

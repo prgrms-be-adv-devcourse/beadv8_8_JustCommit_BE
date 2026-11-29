@@ -88,8 +88,7 @@ public class SpeciesSearchService {
         // 이름 일치 우선 (#612): 질문에 품종 이름이 있으면 그 품종을 먼저, 나머지는 유사도 순
         List<SimilarSpecies> species = timers.time(STAGE_VECTOR_SEARCH, () -> {
             Map<Integer, Integer> nameMatched = nameMatcher.match(query);
-            return SpeciesNameMatcher.prioritize(
-                    queryRepository.findSimilarSpecies(vector, minSimilarity, size, nameMatched.keySet()), nameMatched);
+            return queryRepository.findSimilarSpecies(vector, minSimilarity, size, nameMatched);
         });
 
         Map<Integer, List<Long>> products = new HashMap<>();

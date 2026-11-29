@@ -1,10 +1,8 @@
 package com.justcommit.backend.ai.search.application;
 
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository;
-import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository.SimilarSpecies;
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository.SpeciesName;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,7 +19,8 @@ import org.springframework.stereotype.Component;
  *
  * <p>비교는 공백 · 따옴표를 지우고 소문자로 한다(「떡갈잎고무나무」 = 「떡갈잎 고무나무」).
  * 2자 이름(자란 · 호야 · 동백 …)은 다른 말 안에 들어 있기 쉬워 띄어 쓴 낱말이 그 이름이거나 이름 + 조사 한 글자일 때만 맞은 것으로 본다.
- * 여러 품종이 맞으면 더 긴 이름이 맞은 품종을 앞에 두고, 맞은 이름이 다른 품종의 맞은 이름 안에 들어 있으면 뺀다
+ * 여러 품종이 맞으면 더 긴 이름이 맞은 품종을 앞에 두고(정렬은 SpeciesSearchQueryRepository.findSimilarSpecies가 LIMIT 전에),
+ * 맞은 이름이 다른 품종의 맞은 이름 안에 들어 있으면 뺀다
  * (「벤자민고무나무 '킹'」을 물으면 「벤자민고무나무」는 이름 일치로 치지 않음).
  *
  * <p>품종 프로필은 Flyway 시드(V3)로만 바뀌므로 처음 쓸 때 한 번 읽어 둔다. 임베딩 호출은 늘지 않는다.
@@ -30,7 +29,7 @@ import org.springframework.stereotype.Component;
 public class SpeciesNameMatcher {
 
     private static final int MIN_TERM_LENGTH = 2;
-    private static final Pattern IGNORED = Pattern.compile("[\\s'‘’\"`]");
+    private static final Pattern IGNORED = Pattern.compile("[\\s'‘’\"“”`]");
     // 「(추천 유통명 : 떡갈잎고무나무)」 → 「, 떡갈잎고무나무」
     private static final Pattern RECOMMENDED = Pattern.compile("\\(\\s*추천\\s*유통명\\s*:?");
     private static final Pattern TRAILING_PUNCTUATION = Pattern.compile("[?!.,~]+$");
@@ -77,19 +76,6 @@ public class SpeciesNameMatcher {
             }
         });
         return result;
-    }
-
-    /**
-     * 이름이 맞은 품종을 맞은 이름이 긴 순서로 앞에 두고, 길이가 같거나 이름이 맞지 않은 품종은 유사도 순 그대로
-     */
-    public static List<SimilarSpecies> prioritize(List<SimilarSpecies> species, Map<Integer, Integer> matched) {
-        if (matched.isEmpty()) {
-            return species;
-        }
-        List<SimilarSpecies> sorted = new ArrayList<>(species);
-        sorted.sort(Comparator.comparingInt((SimilarSpecies s) -> -matched.getOrDefault(s.speciesId(), 0))
-                .thenComparing(Comparator.comparingDouble(SimilarSpecies::similarity).reversed()));
-        return sorted;
     }
 
     private List<Entry> entries() {
@@ -142,7 +128,8 @@ public class SpeciesNameMatcher {
     private static Set<String> tokens(String query) {
         Set<String> tokens = new LinkedHashSet<>();
         for (String raw : query.strip().split("\\s+")) {
-            String token = normalize(TRAILING_PUNCTUATION.matcher(raw).replaceAll(""));
+            // 따옴표를 먼저 지워야 「'율마?'」의 끝 문장부호가 드러남
+            String token = TRAILING_PUNCTUATION.matcher(normalize(raw)).replaceAll("");
             tokens.add(token);
             if (token.length() == MIN_TERM_LENGTH + 1 && PARTICLES.indexOf(token.charAt(MIN_TERM_LENGTH)) >= 0) {
                 tokens.add(token.substring(0, MIN_TERM_LENGTH));

@@ -7,10 +7,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository;
-import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository.SimilarSpecies;
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository.SpeciesName;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -84,14 +82,21 @@ class SpeciesNameMatcherTest {
     }
 
     @Test
-    @DisplayName("이름이 맞은 품종을 맞은 이름이 긴 순서로 앞에, 나머지는 유사도 순 그대로")
-    void prioritizesMatchedSpecies() {
-        List<SimilarSpecies> species = List.of(
-                new SimilarSpecies(1, "가", 0.5), new SimilarSpecies(2, "나", 0.4), new SimilarSpecies(3, "다", 0.2));
+    @DisplayName("둥근 큰따옴표도 무시한다 (「벤자민고무나무 “킹”」은 킹만)")
+    void ignoresCurlyDoubleQuotes() {
+        assertThat(matcher.match("벤자민고무나무 “킹” 물주기")).containsOnlyKeys(83);
+    }
 
-        assertThat(SpeciesNameMatcher.prioritize(species, Map.of(3, 4, 2, 3)))
-                .extracting(SimilarSpecies::speciesId).containsExactly(3, 2, 1);
-        assertThat(SpeciesNameMatcher.prioritize(species, Map.of()))
-                .extracting(SimilarSpecies::speciesId).containsExactly(1, 2, 3);
+    @Test
+    @DisplayName("2자 이름 낱말은 따옴표를 지운 뒤 끝 문장부호를 지운다 (「'율마?'」 → 율마)")
+    void shortNameInsideQuotesWithPunctuation() {
+        assertThat(matcher.match("'율마?' 물은 얼마나 줘요")).containsOnlyKeys(3);
+        assertThat(matcher.match("“자란”은 어디에 둬요?")).containsOnlyKeys(149);
+    }
+
+    @Test
+    @DisplayName("맞은 이름 길이를 돌려준다 (쿼리가 LIMIT 전에 긴 이름부터 정렬)")
+    void returnsMatchedNameLength() {
+        assertThat(matcher.match("벤자민고무나무 '킹' 물주기")).containsEntry(83, "벤자민고무나무킹".length());
     }
 }

@@ -295,8 +295,8 @@ public class ChatbotService {
     private List<SpeciesHit> findSpecies(float[] queryVector, String searchText) {
         // 이름 일치 우선 (#612): 품종 의미 검색과 같은 규칙. 검색 문장(이어 묻기는 직전 질문 포함)에 이름이 있는 품종을 먼저
         Map<Integer, Integer> nameMatched = speciesNameMatcher.match(searchText);
-        List<SimilarSpecies> similar = SpeciesNameMatcher.prioritize(speciesQueryRepository.findSimilarSpecies(
-                queryVector, speciesMinSimilarity, speciesTopK, nameMatched.keySet()), nameMatched);
+        List<SimilarSpecies> similar = speciesQueryRepository.findSimilarSpecies(
+                queryVector, speciesMinSimilarity, speciesTopK, nameMatched);
         Map<Integer, String> documents = searchRepository.findSpeciesDocuments(
                 similar.stream().map(SimilarSpecies::speciesId).toList());
         return similar.stream()
