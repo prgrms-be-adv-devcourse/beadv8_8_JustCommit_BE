@@ -5,7 +5,7 @@
 
 ## 흐름
 
-등록과 따로 **비동기**로 검수합니다 → [ADR 0012](../decisions/0012-review-moderation-haiku.md)
+등록과 따로 **비동기**로 검수합니다 → [ADR 0012](../decisions/0012-review-moderation-haiku.md), 품종 불일치 2차 확인 [ADR 0034](../decisions/0034-review-species-mismatch-second-opinion.md)
 
 ```mermaid
 sequenceDiagram
@@ -14,12 +14,14 @@ sequenceDiagram
     participant K as Kafka
     participant OM as OpenAI Moderation
     participant HK as Claude Haiku
+    participant PN as Pl@ntNet
     SL->>PR: 상품 등록 · 사진 수정
     PR->>PR: REVIEW_PENDING · review_version · IMAGE_REVIEW(REQUESTED) · Outbox
     PR->>K: ProductReviewRequested (product.review.v1)
     K->>PR: 검수 리스너 (IMAGE_REVIEW가 REQUESTED이고 버전이 같을 때만)
     PR->>OM: 사진마다 · 제목 · 설명 유해 검사
     PR->>HK: 사진 → 식물 여부 · 판매 형태 · 품종 후보 3개 (학명 · 확신도), 유해면 부르지 않음
+    PR-->>PN: 품종 불일치일 때만: 같은 사진 → 후보 5개 (학명 · 점수)
     PR->>PR: 금지 품종 · 금지어 · 품종 대조 → 판정 · 조건부 반영 · IMAGE_REVIEW(DONE)
 ```
 
@@ -29,7 +31,8 @@ sequenceDiagram
 | 식물 식별 | Claude Haiku(`claude-haiku-5-5`), 프롬프트에 금지 품종 목록 포함 |
 | 금지 품종 대조 | 후보 학명을 `banned_species` 학명 · 학명 별칭과 비교 (속 · 종 · 변종 단위) |
 | 금지어 대조 | 제목 · 설명을 정규화(띄어쓰기 · 문장부호 제거)해 `banned_species` 한글 이름 · 별칭과 `banned_keyword`를 찾음. 예외 단어(`EXCEPTION`)는 넘어가고, 관리자 확인 단어(`REVIEW`, 예: 자생지)는 반려 대신 관리자 확인 |
-| 품종 대조 | 후보의 학명 속, 또는 후보 한글 이름으로 `species.name` · `species_alias`에서 찾은 품종의 `scientific_name` 속이 판매자가 고른 품종과 **속까지** 같으면 일치. 1순위 후보, 또는 확신도 0.1 이상인 2 · 3순위 후보로 봄 |
+| 품종 대조 | 후보의 학명 속, 또는 후보 한글 이름으로 `species.name` · `species_alias`에서 찾은 품종의 `scientific_name` 속이 판매자가 고른 품종과 **속까지** 같으면 일치. 1순위 후보, 또는 확신도 0.1 이상인 2 · 3순위 후보로 봄. 🟨 판매자 품종과 1순위가 둘 다 천남성과(`ReviewJudge.ARACEAE_GENERA`)여도 일치 (#704) |
+| 🟨 품종 불일치 2차 확인 | Haiku 판정이 품종 불일치일 때만 Pl@ntNet(`/v2/identify/all`, 같은 사진 최대 5장 · jpg · png)을 한 번 부름 (`SecondOpinionJudge`, #704). 1순위 속이 판매자 품종의 속이면 통과. 판매자 품종의 속에 금지 종이 있으면(새우난초 · 아비스 · 호접란 등) 상위 5개에 금지 종이 없고, 1순위가 종까지 답했고, 판매자가 종까지 골랐으면 1순위 종도 같아야 함. 키가 없거나 실패 · 하루 한도 초과 · 검수 시간 상한이면 부르지 않거나 결과를 버리고 관리자 확인 그대로(엔진 오류 재처리 안 함). 후보는 `engine_result.secondOpinion`에 남음 |
 
 판매 중(`ACTIVE`) 상품의 글만 수정하면 사진 검수는 다시 하지 않고 글 Moderation과 금지어 대조만 합니다. 걸리면 `REJECTED`, 관리자 확인이면 판매를 멈추고 `REVIEW_PENDING`입니다. 검수 중 · 반려 상품은 글만 고쳐도 처음부터 검수합니다 (반려 사유가 사진일 수 있음).
 
@@ -48,7 +51,8 @@ sequenceDiagram
 | 1순위 금지 품종인데 0.7 미만이거나 판매자 품종과 같은 속, 2 · 3순위가 금지(확신도 0.1 이상), 변종 금지에 종까지만 일치, 제목 · 설명에 관리자 확인 단어 | 관리자 확인 |
 | 판매자가 "기타" 품종 선택 (`species` id 218, V11) | 관리자 확인 |
 | 후보 없음 또는 1순위 0.3 미만 | 관리자 확인 |
-| 품종 일치 (1순위, 또는 2 · 3순위 확신도 0.1 이상) | 통과 → `ACTIVE` · `ProductApproved` · `ProductStatusChanged` |
+| 품종 일치 (1순위, 또는 2 · 3순위 확신도 0.1 이상, 🟨 둘 다 천남성과) | 통과 → `ACTIVE` · `ProductApproved` · `ProductStatusChanged` |
+| 품종 불일치, Pl@ntNet 2차 확인이 판매자 품종을 지지 (🟨 #704) | 통과 |
 | 품종 불일치 | 관리자 확인 |
 | 외부 API 오류 (재시도 후에도) · 응답 해석 불가 | 엔진 오류 재처리 (5분 간격 최대 3회), 그래도 실패하면 관리자 확인 → [엔진 오류 재처리](#엔진-오류-재처리) |
 | 외부 API 4xx (408 · 429 제외, 요청 자체가 거부됨) | 재처리 없이 바로 관리자 확인 `ENGINE_ERROR` → [엔진 오류 재처리](#엔진-오류-재처리) |
@@ -130,6 +134,19 @@ sequenceDiagram
 - 위장 통과 0을 지키는 최선은 「Pl@ntNet 1순위 속 = 판매자 속, 금지 속 제외」 17.8%. 15%에 닿지 않고, 남은 차이는 금지 속 품종이라 엔진을 바꿔서는 줄지 않음 → 구분 부위 사진(식물지 기준)을 더 받는 실험이 다음
 - 사진 수가 적고(정상 28 · 위장 10) 따로 찍은 사진으로 확인하지 않음. 호출: Pl@ntNet 76회(무료 한도 안), Plant.id 38크레딧
 - 계산 · 원본 응답: `experiments-2026-11-29/` (`lower677.py`, `plantnet677.py`, `plantid677.py`, `plantnet-results.jsonl`, `plantid-results.jsonl`)
+
+금지 속을 고른 판매자에게도 Haiku와 같은 기준을 적용한 경우 (11/29, Pl@ntNet `all`). 금지 목록은 종 단위라(`Calanthe` 중 금지는 신안새우난초 하나) 속 전체를 막지 않고, Haiku 판정처럼 후보의 금지 종을 봅니다.
+
+| 금지 속 판매자의 통과 조건 | 정상 28 중 통과 | 정상 관리자 확인 | 제목 없는 위장 신규 통과 |
+|---|---|---|---|
+| 통과 안 함 (위 「금지 속 제외」) | 7 | 60 (17.8%) | 0 |
+| 1순위 합법 종 + 상위 5개에 금지 종 없음 | 20 | 47 (13.9%) | 2 |
+| 위 조건 + 판매자가 종까지 골랐으면 1순위 종 일치 | 16 | 51 (15.1%) | 0 |
+
+- 신규 통과 2건은 1순위가 판매자 품종과 다른 합법 종(석곡 위장 → `Dendrobium speciosum`, 파초일엽 위장 → `Asplenium scolopendrium`)이라 종 일치 조건으로 막힘
+- Pl@ntNet은 파초일엽 위장 3장 중 2장의 상위 5개에 `Asplenium antiquum`을 냄 → 금지 종 조건으로 막힘. Plant.id는 위장 사진에 금지 종을 내지 않아 이 규칙을 쓸 수 없음
+- 통과하는 정상 상품: 새우난초 7, 필레아 3, 금전수 2, 안스리움 · 드라세나 · 호접란 · 분꽃나무 각 1. `ENGINE_ERROR` 2건을 운영 재처리로 빼면 49건(14.5%)
+- 한계: 이 데이터에서 위장이 새는 것을 보고 종 일치 조건을 더함. 위장 표본 10장, 신안새우난초 · 산분꽃나무 위장 사진 없음 → 새 위장 사진으로 다시 잼
 
 ## 엔진 오류 재처리
 

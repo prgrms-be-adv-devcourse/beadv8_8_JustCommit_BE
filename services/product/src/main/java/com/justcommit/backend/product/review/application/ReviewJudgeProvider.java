@@ -2,6 +2,7 @@ package com.justcommit.backend.product.review.application;
 
 import com.justcommit.backend.product.banned.application.BannedListService;
 import com.justcommit.backend.product.review.domain.ReviewJudge;
+import com.justcommit.backend.product.review.domain.SecondOpinionJudge;
 import com.justcommit.backend.product.review.domain.SpeciesMatcher;
 import com.justcommit.backend.product.species.domain.Species;
 import com.justcommit.backend.product.species.domain.SpeciesAlias;
@@ -37,6 +38,11 @@ public class ReviewJudgeProvider {
             }
         }
         return loaded;
+    }
+
+    // 품종 불일치 2차 확인 판정 (#704). 금지 목록 대조만 쓰고, 목록은 BannedListService가 한 번 읽어 둠
+    public SecondOpinionJudge secondOpinion() {
+        return new SecondOpinionJudge(bannedListService::matchScientificName, bannedListService::hasBannedSpeciesInGenus);
     }
 
     // 별칭은 품종을 함께 읽으므로(JOIN FETCH) 트랜잭션 없이도 지연 로딩이 없음

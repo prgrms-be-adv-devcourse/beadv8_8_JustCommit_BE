@@ -62,6 +62,13 @@ public final class ScientificNameMatcher {
         return speciesOnly != null ? speciesOnly : Match.NONE;
     }
 
+    // 이 학명의 속에 금지 목록 이름(속 · 종 · 변종)이 하나라도 있는지. 예: Calanthe → 신안새우난초가 있어 true, Pilea → false
+    // 품종 불일치 2차 확인(#704)에서 판매자 품종의 속이 금지 종과 섞이는지 볼 때 씀
+    public boolean hasEntryInGenus(String name) {
+        ParsedName c = ParsedName.of(name);
+        return c != null && entries.stream().anyMatch(n -> n.parsed().genus().equals(c.genus()));
+    }
+
     private static Match banned(Named n) {
         return new Match(Result.BANNED, n.entry().bannedScientificName(), n.entry().koreanName());
     }

@@ -61,6 +61,10 @@ custom:
       api-key: ${OPENAI_API_KEY:}
     anthropic:
       api-key: ${ANTHROPIC_API_KEY:}
+    # 품종 불일치 2차 확인 (#704). 키가 없으면 건너뜀 (관리자 확인 그대로)
+    plantnet:
+      api-key: ${PLANTNET_API_KEY:}
+      project: all
     retry-backoff: 1s
     # 엔진 오류 재처리 스케줄러 (5분마다, 최대 3회)
     retry:

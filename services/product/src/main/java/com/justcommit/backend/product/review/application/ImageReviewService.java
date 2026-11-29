@@ -19,6 +19,7 @@ import com.justcommit.backend.product.review.domain.ImageReview;
 import com.justcommit.backend.product.review.domain.ModerationResult;
 import com.justcommit.backend.product.review.domain.PlantIdentification;
 import com.justcommit.backend.product.review.domain.ReviewVerdict;
+import com.justcommit.backend.product.review.domain.SecondOpinionCandidate;
 import com.justcommit.backend.product.review.domain.SellerSpecies;
 import com.justcommit.backend.product.review.domain.enums.ManualReason;
 import com.justcommit.backend.product.review.domain.enums.RejectReason;
@@ -28,6 +29,7 @@ import com.justcommit.backend.product.review.infrastructure.ImageReviewRepositor
 import com.justcommit.backend.product.species.domain.Species;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -73,6 +75,8 @@ public class ImageReviewService implements ReviewRequester {
     private final ImageReader imageReader;
     private final ModerationClient moderationClient;
     private final PlantIdentifier plantIdentifier;
+    // 품종 불일치 2차 확인 (#704). 빈이 없거나 키가 없으면 건너뜀 (테스트 설정 · 키 없는 환경)
+    private final ObjectProvider<SecondOpinionIdentifier> secondOpinionIdentifier;
     private final BannedListService bannedListService;
     private final ReviewJudgeProvider judgeProvider;
     private final OutboxPublisher outboxPublisher;
@@ -252,7 +256,16 @@ public class ImageReviewService implements ReviewRequester {
 
         BannedTextMatcher.Match text = bannedListService.matchText(target.title(), target.description());
         ReviewVerdict verdict = judgeProvider.get().judge(moderation, plant, text, target.sellerSpecies());
-        return new Outcome(verdict, engineJson(new EngineResult(moderation, plant)), errors.message(), errors.retryable());
+
+        // 품종 불일치면 Pl@ntNet으로 한 번 더 확인 (#704). 판매자 품종을 지지할 때만 통과, 아니면 관리자 확인 그대로
+        List<SecondOpinionCandidate> secondOpinion = null;
+        if (isSpeciesMismatch(verdict)) {
+            secondOpinion = secondOpinion(images, deadline, target.productId());
+            if (secondOpinion != null && judgeProvider.secondOpinion().confirmsSeller(secondOpinion, target.sellerSpecies())) {
+                verdict = ReviewVerdict.approve();
+            }
+        }
+        return new Outcome(verdict, engineJson(new EngineResult(moderation, plant, secondOpinion)), errors.message(), errors.retryable());
     }
 
     // 판매 중 상품의 글만 수정: 글 유해 검사 · 금지어 대조만
@@ -268,7 +281,7 @@ public class ImageReviewService implements ReviewRequester {
         BannedTextMatcher.Match text = bannedListService.matchText(target.title(), target.description());
         ReviewVerdict verdict = judgeProvider.get().judgeText(textFlagged, text);
         ModerationResult moderation = textFlagged == null ? null : ModerationResult.textOnly(textFlagged);
-        return new Outcome(verdict, engineJson(new EngineResult(moderation, null)), errors.message(), errors.retryable());
+        return new Outcome(verdict, engineJson(new EngineResult(moderation, null, null)), errors.message(), errors.retryable());
     }
 
     // 판정을 상품에 반영. 검수 버전이 같고 기대한 상태일 때만 (그사이 수정 · 삭제 · 예약됐으면 반영하지 않음)
@@ -352,6 +365,24 @@ public class ImageReviewService implements ReviewRequester {
         return "재처리 " + review.getRetryCount() + "/" + MAX_ENGINE_RETRIES + "회 소진";
     }
 
+    private static boolean isSpeciesMismatch(ReviewVerdict verdict) {
+        return verdict.decision() == ReviewDecision.MANUAL && verdict.manualReason() == ManualReason.SPECIES_MISMATCH;
+    }
+
+    // 2차 확인 실패(키 없음 · 시간 상한 · 오류 · 한도 초과)는 null → 관리자 확인 그대로. 엔진 오류로 보지 않아 재처리하지 않음
+    private List<SecondOpinionCandidate> secondOpinion(List<ImageData> images, Instant deadline, Long productId) {
+        SecondOpinionIdentifier identifier = secondOpinionIdentifier.getIfAvailable();
+        if (identifier == null || !identifier.isConfigured() || images == null || clock.instant().isAfter(deadline)) {
+            return null;
+        }
+        try {
+            return identifier.identify(images);
+        } catch (RuntimeException e) {
+            log.warn("품종 불일치 2차 확인 실패, 관리자 확인 그대로: productId={}, error={}", productId, e.getMessage());
+            return null;
+        }
+    }
+
     private void checkTimeBudget(Instant deadline) {
         if (clock.instant().isAfter(deadline)) {
             throw new ReviewEngineException("검수 시간 상한(" + REVIEW_TIME_BUDGET + ") 초과");
@@ -415,6 +446,7 @@ public class ImageReviewService implements ReviewRequester {
     }
 
     // image_review.engine_result에 남길 엔진 결과 (관리자 화면 · 기준값 확인용, 실패한 단계는 null)
-    record EngineResult(ModerationResult moderation, PlantIdentification plant) {
+    // secondOpinion: 품종 불일치 2차 확인(Pl@ntNet) 후보, 부르지 않았거나 실패하면 null (#704)
+    record EngineResult(ModerationResult moderation, PlantIdentification plant, List<SecondOpinionCandidate> secondOpinion) {
     }
 }
