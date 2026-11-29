@@ -6,6 +6,7 @@ import com.justcommit.backend.ai.chatbot.infrastructure.ChatSearchRepository;
 import com.justcommit.backend.ai.chatbot.infrastructure.ConversationRepository;
 import com.justcommit.backend.ai.common.StageTimers;
 import com.justcommit.backend.ai.search.application.QueryEmbedder;
+import com.justcommit.backend.ai.search.application.SpeciesNameMatcher;
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository;
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository.SimilarSpecies;
 import com.justcommit.backend.common.exception.BusinessException;
@@ -76,6 +77,7 @@ public class ChatbotService {
     private final ConversationRepository conversationRepository;
     private final ChatSearchRepository searchRepository;
     private final SpeciesSearchQueryRepository speciesQueryRepository;
+    private final SpeciesNameMatcher speciesNameMatcher;
     private final QueryEmbedder queryEmbedder;
     private final AnswerGenerator answerGenerator;
     private final ChatPromptFactory promptFactory;
@@ -97,6 +99,7 @@ public class ChatbotService {
             ConversationRepository conversationRepository,
             ChatSearchRepository searchRepository,
             SpeciesSearchQueryRepository speciesQueryRepository,
+            SpeciesNameMatcher speciesNameMatcher,
             QueryEmbedder queryEmbedder,
             AnswerGenerator answerGenerator,
             ChatPromptFactory promptFactory,
@@ -112,6 +115,7 @@ public class ChatbotService {
         this.conversationRepository = conversationRepository;
         this.searchRepository = searchRepository;
         this.speciesQueryRepository = speciesQueryRepository;
+        this.speciesNameMatcher = speciesNameMatcher;
         this.queryEmbedder = queryEmbedder;
         this.answerGenerator = answerGenerator;
         this.promptFactory = promptFactory;
@@ -314,7 +318,7 @@ public class ChatbotService {
             return new ProductSearch(hits, alternatives(queryVector, hits));
         }));
         CompletableFuture<List<SpeciesHit>> speciesTask =
-                async(() -> t.time(STAGE_SPECIES_SEARCH, () -> findSpecies(queryVector)))
+                async(() -> t.time(STAGE_SPECIES_SEARCH, () -> findSpecies(queryVector, searchText)))
                         .orTimeout(speciesSearchTimeout.toMillis(), TimeUnit.MILLISECONDS);
         // 상품 → 품종 순서로 결과 · 실패를 꺼낸다. 상품 검색이 실패하면 품종 검색을 기다리지 않고 바로 던진다
         ProductSearch found;
@@ -442,12 +446,14 @@ public class ChatbotService {
     }
 
     /**
-     * 품종 의미 검색과 같은 쿼리 · 최소 유사도로 품종을 고르고 문서 본문을 붙인다 (유사도 순 유지).
+     * 품종 의미 검색과 같은 쿼리 · 최소 유사도 · 이름 일치 우선으로 품종을 고르고 문서 본문을 붙인다 (유사도 순 유지).
      * 하나도 없으면 빈 목록 → 프롬프트에 「맞는 품종 정보 없음」이 들어가 LLM이 「목록에 없다」고 답한다
      */
-    private List<SpeciesHit> findSpecies(float[] queryVector) {
+    private List<SpeciesHit> findSpecies(float[] queryVector, String searchText) {
+        // 이름 일치 우선 (#612): 품종 의미 검색과 같은 규칙. 검색 문장(이어 묻기는 직전 질문 포함)에 이름이 있는 품종을 먼저
+        Map<Integer, Integer> nameMatched = speciesNameMatcher.match(searchText);
         List<SimilarSpecies> similar = speciesQueryRepository.findSimilarSpecies(
-                queryVector, speciesMinSimilarity, speciesTopK);
+                queryVector, speciesMinSimilarity, speciesTopK, nameMatched);
         Map<Integer, String> documents = searchRepository.findSpeciesDocuments(
                 similar.stream().map(SimilarSpecies::speciesId).toList());
         return similar.stream()
