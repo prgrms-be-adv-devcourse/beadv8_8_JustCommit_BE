@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -51,7 +52,7 @@ public class TokenRevocationService {
                                 DatabaseClock databaseClock, TokenRevocationRepository revocationRepository,
                                 TokenRevocationRecorder revocationRecorder,
                                 RefreshTokenRedisStore refreshTokenRedisStore,
-                                 WithdrawalTimers withdrawalTimers,
+                                WithdrawalTimers withdrawalTimers,
                                 @Value("${jwt.access-token-expiration}") Duration accessTokenExpiration,
                                 @Value("${member.token-revocation.retention-margin:60s}") Duration retentionMargin) {
     if (retentionMargin.isNegative()) {
@@ -87,40 +88,47 @@ public class TokenRevocationService {
   private TokenRevocation commitRevocation(Long memberId, RevocationReason reason, Consumer<Member> change) {
     // 마지막 쓰기를 saveAndFlush로 커밋 전에 DB에 보낸다 → 그 뒤의 예외는 커밋 단계 문제
     AtomicBoolean flushed = new AtomicBoolean(false);
+    // 본문이 던진 예외. TransactionTemplate이 롤백을 마치면 이 예외를 그대로 다시 던진다 (롤백 자체가 실패하면 다른 예외)
+    AtomicReference<RuntimeException> bodyFailure = new AtomicReference<>();
     long startedAt = System.nanoTime();
-    long elapsedNanos = 0;
     String outcome = "error";
     try {
       TokenRevocation revocation = transactionTemplate.execute(status -> {
-        Member member = memberLocker.lockById(memberId)
-            .orElseThrow(() -> new BusinessException(MemberErrorCode.MEMBER_NOT_FOUND));
-        change.accept(member);
-        member.increaseTokenVersion();
-        TokenRevocation saved = revocationRepository.saveAndFlush(TokenRevocation.create(
-            memberId, reason, member.getTokenVersion(), databaseClock.now(), retention));
-        flushed.set(true);
-        return saved;
+        try {
+          Member member = memberLocker.lockById(memberId)
+              .orElseThrow(() -> new BusinessException(MemberErrorCode.MEMBER_NOT_FOUND));
+          change.accept(member);
+          member.increaseTokenVersion();
+          TokenRevocation saved = revocationRepository.saveAndFlush(TokenRevocation.create(
+              memberId, reason, member.getTokenVersion(), databaseClock.now(), retention));
+          flushed.set(true);
+          return saved;
+        } catch (RuntimeException e) {
+          bodyFailure.set(e);
+          throw e;
+        }
       });
-      elapsedNanos = System.nanoTime() - startedAt;
       outcome = "committed";
       return revocation;
     } catch (UnexpectedRollbackException e) {
-      elapsedNanos = System.nanoTime() - startedAt;
       // 롤백이 확인됨 → 변경 실패
       outcome = "rolled_back";
       throw e;
     } catch (RuntimeException e) {
-      elapsedNanos = System.nanoTime() - startedAt;
       if (flushed.get()) {
         outcome = "commit_unknown";
         log.error("토큰 폐기 커밋 결과 불명: memberId={}", memberId, e);
         throw new RevocationOutcomeUnknownException(memberId, e);
       }
+      // 본문 예외가 그대로 나옴 = 롤백 완료 (인증 버전 변경 · 이미 탈퇴 같은 업무 거절 포함)
+      // 다른 예외 = 트랜잭션 시작 실패 · 롤백 실패 → error
+      if (e == bodyFailure.get()) {
+        outcome = "rolled_back";
+      }
       throw e;
     } finally {
       if (reason == RevocationReason.WITHDRAWN) {
-        withdrawalTimers.record(Stage.FINAL_TRANSACTION, outcome,
-            elapsedNanos == 0 ? System.nanoTime() - startedAt : elapsedNanos);
+        withdrawalTimers.record(Stage.FINAL_TRANSACTION, outcome, System.nanoTime() - startedAt);
       }
     }
   }

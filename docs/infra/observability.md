@@ -33,9 +33,9 @@
 | Prometheus 접두어 | 계측 구간 | `outcome` |
 |---|---|---|
 | `replant_member_withdrawal_parallel_check_seconds` | 최종 탈퇴 POST의 market · payment · settlement 작업 제출부터 대기 · 재시도 · 결과 취합까지. 사전 확인 GET 제외 | `allowed` · `blocked` · `unavailable` · `error` |
-| `replant_member_withdrawal_final_transaction_seconds` | `WITHDRAWN` 최종 트랜잭션 시작부터 커밋 결과를 받거나 예외가 반환될 때까지. 직접 탈퇴와 웹훅 자동 탈퇴 포함. `rolled_back`은 롤백이 확인된 경우 | `committed` · `rolled_back` · `commit_unknown` · `error` |
+| `replant_member_withdrawal_final_transaction_seconds` | `WITHDRAWN` 최종 트랜잭션 시작부터 커밋 결과를 받거나 예외가 반환될 때까지. 직접 탈퇴와 웹훅 자동 탈퇴 포함. `rolled_back`은 롤백이 확인된 경우(본문 예외로 롤백을 마친 업무 거절 포함, 예: 재확인 뒤 인증 버전 변경 · 이미 탈퇴). `error`는 트랜잭션 시작 실패 · 롤백 실패처럼 본문 밖의 실패 | `committed` · `rolled_back` · `commit_unknown` · `error` |
 | `replant_member_withdrawal_redis_record_cutoff_seconds` | `WITHDRAWN`의 `recordCutoff()` 실행만. 직접 탈퇴와 웹훅 자동 탈퇴의 최초 시도와 재처리를 함께 집계. `unchanged`는 폐기 기준 시각 유지이며 TTL은 바뀔 수 있음 | `updated` · `unchanged` · `error` |
-| `replant_member_withdrawal_kakao_unlink_seconds` | 카카오 `POST /v1/user/unlink` HTTP 교환만. HTTP 400과 카카오 코드 `-101`은 `already_unlinked` | `success` · `already_unlinked` · `http_error` · `transport_error` · `error` |
+| `replant_member_withdrawal_kakao_unlink_seconds` | 카카오 `POST /v1/user/unlink` HTTP 교환만. HTTP 400과 카카오 코드 `-101`은 `already_unlinked`. 리디렉션(3xx)은 따라가지 않으며 2xx가 아닌 응답은 모두 `http_error` | `success` · `already_unlinked` · `http_error` · `transport_error` · `error` |
 
 커스텀 태그는 고정된 `outcome`만 사용합니다. 각 구간에 진입한 호출만 표본을 남깁니다. Grafana에서는 아래 쿼리의 접두어를 바꿔 적용합니다.
 

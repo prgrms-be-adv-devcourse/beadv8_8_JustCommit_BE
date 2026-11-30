@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
@@ -66,8 +67,9 @@ public class KakaoAdminClient {
     long elapsedNanos = 0;
     String outcome = "error";
     try {
+      ResponseEntity<Void> response;
       try {
-        restClient.post()
+        response = restClient.post()
             .uri(UNLINK_PATH)
             .contentType(MediaType.APPLICATION_FORM_URLENCODED)
             .body(form)
@@ -75,6 +77,13 @@ public class KakaoAdminClient {
             .toBodilessEntity();
       } finally {
         elapsedNanos = System.nanoTime() - startedAt;
+      }
+      // 기본 오류 처리는 4xx · 5xx만 예외로 바꾸고, POST 리디렉션(3xx)은 따라가지 않아 그대로 돌아온다
+      // 2xx가 아니면 연결 해제를 확인하지 못한 것이므로 실패로 본다
+      if (!response.getStatusCode().is2xxSuccessful()) {
+        outcome = "http_error";
+        log.warn("카카오 연결 해제 실패: status={}, kakaoCode=-", response.getStatusCode().value());
+        throw new BusinessException(MemberErrorCode.SOCIAL_UNLINK_FAILED);
       }
       outcome = "success";
     } catch (RestClientResponseException e) {

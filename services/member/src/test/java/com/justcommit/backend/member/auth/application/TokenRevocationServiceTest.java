@@ -6,6 +6,7 @@ import com.justcommit.backend.member.auth.domain.TokenRevocation;
 import com.justcommit.backend.member.auth.infrastructure.redis.RefreshTokenRedisStore;
 import com.justcommit.backend.member.auth.infrastructure.repository.TokenRevocationRepository;
 import com.justcommit.backend.member.domain.Member;
+import com.justcommit.backend.member.domain.exception.MemberErrorCode;
 import com.justcommit.backend.member.infrastructure.lock.MemberLocker;
 import com.justcommit.backend.member.infrastructure.time.DatabaseClock;
 import com.justcommit.backend.member.withdrawal.infrastructure.metrics.WithdrawalTimers;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -138,6 +140,57 @@ class TokenRevocationServiceTest {
   }
 
   @Test
+  @DisplayName("탈퇴 본문 예외(업무 거절)로 롤백이 끝나면 예외를 그대로 던지고 rolled_back을 기록한다")
+  void withdrawalBodyFailureIsMeasuredAsRolledBack() {
+    BusinessException rejected = new BusinessException(MemberErrorCode.INVALID_CURRENT_PASSWORD);
+    stubMemberLock();
+    runBody();
+
+    assertThatThrownBy(() -> service.revoke(MEMBER_ID, RevocationReason.WITHDRAWN, m -> { throw rejected; }))
+        .isSameAs(rejected);
+
+    assertThat(transactionCount("rolled_back")).isEqualTo(1);
+    assertThat(transactionCount("error")).isZero();
+    then(revocationRecorder).shouldHaveNoInteractions();
+  }
+
+  @Test
+  @DisplayName("트랜잭션 시작 실패처럼 본문 예외가 아닌 실패는 error로 기록한다")
+  void withdrawalTransactionStartFailureIsMeasuredAsError() {
+    CannotCreateTransactionException startFailure = new CannotCreateTransactionException("연결 없음");
+    given(transactionTemplate.execute(any())).willThrow(startFailure);
+
+    assertThatThrownBy(() -> service.revoke(MEMBER_ID, RevocationReason.WITHDRAWN, m -> { }))
+        .isSameAs(startFailure);
+
+    assertThat(transactionCount("error")).isEqualTo(1);
+    assertThat(transactionCount("rolled_back")).isZero();
+  }
+
+  @Test
+  @DisplayName("본문 예외 뒤 롤백까지 실패하면 rolled_back이 아니라 error로 기록한다")
+  void withdrawalRollbackFailureIsMeasuredAsError() {
+    stubMemberLock();
+    TransactionSystemException rollbackFailure = new TransactionSystemException("롤백 실패");
+    given(transactionTemplate.execute(any())).willAnswer(invocation -> {
+      TransactionCallback<?> callback = invocation.getArgument(0);
+      try {
+        callback.doInTransaction(new SimpleTransactionStatus());
+      } catch (RuntimeException ignored) {
+        throw rollbackFailure;
+      }
+      throw new AssertionError("본문이 예외를 던져야 함");
+    });
+
+    assertThatThrownBy(() -> service.revoke(MEMBER_ID, RevocationReason.WITHDRAWN,
+        m -> { throw new BusinessException(MemberErrorCode.INVALID_CURRENT_PASSWORD); }))
+        .isSameAs(rollbackFailure);
+
+    assertThat(transactionCount("error")).isEqualTo(1);
+    assertThat(transactionCount("rolled_back")).isZero();
+  }
+
+  @Test
   @DisplayName("보관 기한 = 폐기 시각(초 단위 버림) + Access 수명 30분 + 여유 60초")
   void retentionIsAccessLifetimePlusMargin() {
     stubBodyReachesFlush();
@@ -173,11 +226,24 @@ class TokenRevocationServiceTest {
 
   // 본문이 saveAndFlush까지 가도록: 회원 잠금 · DB 시각 · 저장
   private void stubBodyReachesFlush() {
+    stubMemberLock();
+    given(databaseClock.now()).willReturn(NOW);
+    given(revocationRepository.saveAndFlush(any())).willAnswer(invocation -> invocation.getArgument(0));
+  }
+
+  // 회원 잠금만 (본문이 잠금 직후 실패하는 경우)
+  private void stubMemberLock() {
     Member member = Member.createLocal("revoke@test.com", "{bcrypt}x", "폐기", "01300000000",
         "004", "v1:test-account", null, "홍길동");
     given(memberLocker.lockById(MEMBER_ID)).willReturn(Optional.of(member));
-    given(databaseClock.now()).willReturn(NOW);
-    given(revocationRepository.saveAndFlush(any())).willAnswer(invocation -> invocation.getArgument(0));
+  }
+
+  // 본문만 실행 (본문 예외는 TransactionTemplate처럼 그대로 다시 던짐)
+  private void runBody() {
+    given(transactionTemplate.execute(any())).willAnswer(invocation -> {
+      TransactionCallback<?> callback = invocation.getArgument(0);
+      return callback.doInTransaction(new SimpleTransactionStatus());
+    });
   }
 
   // 본문을 실제로 실행한 뒤 커밋 단계 예외를 흉내 냄

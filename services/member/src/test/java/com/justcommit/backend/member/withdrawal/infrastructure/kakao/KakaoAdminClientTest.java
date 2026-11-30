@@ -127,6 +127,20 @@ class KakaoAdminClientTest {
   }
 
   @Test
+  @DisplayName("리디렉션(3xx)은 따라가지 않고 연결 해제 실패로 본다 (http_error)")
+  void redirectIsUnlinkFailure() {
+    KAKAO.stubFor(post(urlPathEqualTo(UNLINK))
+        .willReturn(aResponse().withStatus(307).withHeader("Location", KAKAO.baseUrl() + "/elsewhere")));
+
+    assertUnlinkFailed();
+    KAKAO.verify(1, postRequestedFor(urlPathEqualTo(UNLINK)));
+    KAKAO.verify(0, postRequestedFor(urlPathEqualTo("/elsewhere")));
+    assertUnlinkCount("http_error");
+    assertThat(registry.get("replant.member.withdrawal.kakao.unlink").tag("outcome", "success").timer().count())
+        .isZero();
+  }
+
+  @Test
   @DisplayName("어드민 키가 비어 있으면 만들 때 실패 (member가 시작하지 않음)")
   void blankAdminKey() {
     assertThatThrownBy(() -> new KakaoAdminClient(
