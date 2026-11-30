@@ -110,7 +110,7 @@ class ProductControllerTest {
     // DetailResponse 가짜 응답 데이터
     private ProductDetailResponse detailResponse() {
         return new ProductDetailResponse(
-                10L, SELLER_ID, "Seller01","몬스테라 분양합니다", "잘 자란 몬스테라입니다",
+                10L, SELLER_ID, "Seller01", false, "몬스테라 분양합니다", "잘 자란 몬스테라입니다",
                 new BigDecimal("30000"), 50, "중형", "베란다에서 키웠어요", "ACTIVE", false, false, null,
                 new ProductSpeciesResponse(1L, "몬스테라", "FOLIAGE", "MEDIUM", "WHEN_SURFACE_DRY", "EASY"),
                 List.of("https://example.com/a.jpg", "https://example.com/b.jpg"),
@@ -132,6 +132,7 @@ class ProductControllerTest {
                 .andExpect(jsonPath("$.status").value(201))
                 .andExpect(jsonPath("$.data.productId").value(10))
                 .andExpect(jsonPath("$.data.sellerId").value(SELLER_ID))
+                .andExpect(jsonPath("$.data.sellerWithdrawn").value(false))
                 .andExpect(jsonPath("$.data.species.name").value("몬스테라"))
                 .andExpect(jsonPath("$.data.imageUrls[0]").value("https://example.com/a.jpg"));
     }

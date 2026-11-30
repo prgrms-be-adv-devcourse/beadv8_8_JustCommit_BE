@@ -205,7 +205,7 @@ public class ProductService implements ProductQuery, ProductUseCase {
         // 검수 기록 + 검수 요청 이벤트 (하루 사진 검수 30회를 넘으면 429로 등록까지 롤백)
         reviewRequester.request(saved, ReviewScope.FULL);
 
-        return ProductDetailResponse.from(saved, memberQuery.getNickname(sellerId));
+        return detailResponse(saved);
     }
 
     // 비용 보호: 검수 중 동시 5개(409), 하루 등록 20건(429, 삭제 포함, 한국 시간 자정 기준)
@@ -234,7 +234,13 @@ public class ProductService implements ProductQuery, ProductUseCase {
         // 검수 중 · 반려 · 숨김 상품을 남이 보면 404 · 403 (규칙은 Product 한 곳에)
         product.checkViewableBy(memberId);
 
-        return ProductDetailResponse.from(product, memberQuery.getNickname(product.getSellerId()));
+        return detailResponse(product);
+    }
+
+    // 상세 · 등록 · 수정 응답: 판매자 닉네임 · 탈퇴 여부는 회원 복제본에서 (같은 트랜잭션이라 복제본 조회는 한 번)
+    private ProductDetailResponse detailResponse(Product product) {
+        Long sellerId = product.getSellerId();
+        return ProductDetailResponse.from(product, memberQuery.getNickname(sellerId), memberQuery.isWithdrawn(sellerId));
     }
 
     @Transactional
@@ -265,7 +271,7 @@ public class ProductService implements ProductQuery, ProductUseCase {
 
         productEventPublisher.updated(product.getId());
         reviewRequester.request(product, reviewScope);
-        return ProductDetailResponse.from(product, memberQuery.getNickname(product.getSellerId()));
+        return detailResponse(product);
     }
 
     @Transactional

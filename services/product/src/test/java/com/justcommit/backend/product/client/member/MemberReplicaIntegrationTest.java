@@ -80,6 +80,7 @@ class MemberReplicaIntegrationTest {
 
         assertThat(memberQuery.isSeller(SELLER_ID)).isTrue();
         assertThat(memberQuery.getNickname(SELLER_ID)).isEqualTo("식물집사");
+        assertThat(memberQuery.isWithdrawn(SELLER_ID)).isFalse();
     }
 
     @Test
@@ -98,6 +99,7 @@ class MemberReplicaIntegrationTest {
         assertThat(memberQuery.isSeller(1L)).isFalse();
         assertThat(memberQuery.isSeller(999L)).isFalse();
         assertThat(memberQuery.getNickname(999L)).isNull();
+        assertThat(memberQuery.isWithdrawn(999L)).isFalse();
     }
 
     @Test
@@ -123,6 +125,7 @@ class MemberReplicaIntegrationTest {
 
         assertThat(memberQuery.isSeller(SELLER_ID)).isFalse();
         assertThat(memberQuery.getNickname(SELLER_ID)).isEqualTo(MemberReplica.WITHDRAWN_NICKNAME);
+        assertThat(memberQuery.isWithdrawn(SELLER_ID)).isTrue();
     }
 
     @Test
