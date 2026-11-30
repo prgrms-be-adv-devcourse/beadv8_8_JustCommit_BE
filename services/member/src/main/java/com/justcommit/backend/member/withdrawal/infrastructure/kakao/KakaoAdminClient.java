@@ -21,10 +21,9 @@ import org.springframework.web.client.RestClientResponseException;
 import java.time.Duration;
 
 /**
- * 카카오 어드민 키로 부르는 API (#407). 내부 호출 그룹(X-Internal-Key)을 쓰지 않는 외부 호출 전용 RestClient
- * - 연결 해제: 어드민 키 + 회원번호(DB의 provider_id). 이미 끊긴 회원은 400 + code -101 → 성공으로 처리
- * - 실패는 재시도하지 않고 503 SOCIAL_UNLINK_FAILED (docs/conventions/resilience.md)
- * - 연결 상태 조회(#422 웹훅 처리): 어드민 키 + 회원번호. 200이면 연결됨, 400 + code -101이면 끊김, 그 밖은 KakaoApiUnavailableException
+ * 카카오 어드민 키로 부르는 외부 API (#407, #422). 내부 호출 그룹(X-Internal-Key)을 쓰지 않는 전용 RestClient
+ * - 연결 해제: 이미 끊긴 회원(400 + code -101)은 성공으로 처리. 실패는 재시도하지 않고 503 SOCIAL_UNLINK_FAILED
+ * - 연결 상태 조회: 200이면 연결됨, 400 + code -101이면 끊김, 그 밖은 KakaoApiUnavailableException
  * - 로그에는 HTTP 상태와 카카오 오류 코드만 남긴다 (어드민 키 · 회원번호 제외)
  */
 @Slf4j

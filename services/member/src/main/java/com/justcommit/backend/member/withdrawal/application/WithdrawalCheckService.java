@@ -21,10 +21,8 @@ import java.util.concurrent.Future;
 import java.util.function.Supplier;
 
 // 탈퇴 가능 여부 확인 (#406): market · payment · settlement 탈퇴 확인 내부 API를 병렬로 불러 결과를 모은다
-// - 각 호출에는 공통 타임아웃 · 연결 실패 재시도가 적용된다. 전체 소요 시간은 연결 · 응답 · 재시도 상황에 따라 달라진다
-// - 사용자 Authorization은 보내지 않는다. 받는 쪽은 X-Internal-Key와 경로의 memberId만 쓴다
-// - 이 서비스는 트랜잭션을 시작하지 않는다. 호출하는 쪽(#407)도 트랜잭션 · 회원 잠금을 시작하기 전에 부른다
-// - 한계: 다른 스레드에서 호출하므로 로그의 traceId가 이어지지 않을 수 있다 (공통 관측 작업에서 다룸)
+// 트랜잭션을 시작하지 않는다. 호출하는 쪽도 트랜잭션 · 회원 잠금을 잡기 전에 부른다 (외부 호출 동안 잠금을 잡지 않게)
+// 사용자 Authorization은 보내지 않는다 (받는 쪽은 X-Internal-Key와 경로의 memberId만 쓴다)
 @Slf4j
 @Service
 @RequiredArgsConstructor
