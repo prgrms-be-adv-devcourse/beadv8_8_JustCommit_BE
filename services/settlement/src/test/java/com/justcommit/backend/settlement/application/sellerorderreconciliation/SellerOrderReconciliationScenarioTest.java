@@ -263,6 +263,30 @@ class SellerOrderReconciliationScenarioTest {
                 .containsEntry("failed_page_count", 1);
     }
 
+    @ParameterizedTest(name = "null인 칸: {0}")
+    @ValueSource(strings = {"type", "saleAmount", "shippingFee", "sellerBurdenAmount", "confirmedAt"})
+    @DisplayName("market 응답에 type, 금액, confirmedAt 중 하나라도 없으면 응답 오류라 불일치로 기록하지 않고 FAILED")
+    void missingFieldRecordsNothing(String field) {
+        LocalDateTime closedAt = now.minusHours(1);
+        // 정산과 값이 같은 판매자 주문: 빠진 칸을 불일치로 비교했다면 SETTLEMENT_MISMATCH가 나왔을 것
+        long sellerOrderId = ++sellerOrderSeq;
+        settlementService.settle(sellerOrderId, SELLER_ID, new BigDecimal("30000"), new BigDecimal("3000"),
+                BigDecimal.ZERO, "몬스테라", closedAt);
+        String item = """
+                {"sellerOrderId":%d,"sellerId":%d,"type":"PURCHASE_CONFIRMED","saleAmount":30000,"shippingFee":3000,\
+                "sellerBurdenAmount":0,"confirmedAt":"%s"}""".formatted(sellerOrderId, SELLER_ID, closedAt)
+                .replaceFirst("\"" + field + "\":(\"[^\"]*\"|[0-9]+)", "\"" + field + "\":null");
+        market.stubFor(get(urlPathEqualTo(TARGETS)).atPriority(1).willReturn(okJson("""
+                {"status":200,"message":"정산 대상 판매자 주문을 조회했습니다.","data":{"items":[%s],"nextCursor":null}}
+                """.formatted(item))));
+
+        assertThat(reconciliationService.reconcile()).isEqualTo(ReconciliationRunResult.FAILED);
+
+        assertThat(mismatches()).isEmpty();
+        assertThat(lastRun()).containsEntry("result", "FAILED").containsEntry("mismatch_count", 0)
+                .containsEntry("failed_page_count", 1);
+    }
+
     @Test
     @DisplayName("고아 후보 조회는 market과 같은 [from, to): from과 to - 1µs는 포함, from - 1µs와 to는 제외")
     void orphanCandidateWindowBoundary() {
