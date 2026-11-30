@@ -120,7 +120,7 @@ class SettlementPayoutServiceIntegrationTest {
     @DisplayName("일부 반품 정산은 판매자 주문 · 배송비 · 부담금을 담아 지급 요청한다")
     void requestsWithSellerBurden() {
         Settlement settlement = save(Settlement.createSettlement(1L, SELLER_ID, new BigDecimal("30000"),
-                new BigDecimal("3000"), new BigDecimal("6000"), LocalDateTime.now().minusMinutes(1), "몬스테라"));
+                new BigDecimal("3000"), new BigDecimal("6000"), LocalDateTime.now().minusMinutes(1), "몬스테라", null));
 
         payoutService.payoutDue();
 
@@ -133,9 +133,9 @@ class SettlementPayoutServiceIntegrationTest {
     @DisplayName("정산금이 0원 · 음수여도 지급 요청이 나간다")
     void requestsZeroAndNegativePayout() {
         Settlement zero = save(Settlement.createSettlement(1L, SELLER_ID, new BigDecimal("30000"),
-                new BigDecimal("3000"), new BigDecimal("28500"), LocalDateTime.now().minusMinutes(2), "0원"));
+                new BigDecimal("3000"), new BigDecimal("28500"), LocalDateTime.now().minusMinutes(2), "0원", null));
         Settlement negative = save(Settlement.createSettlement(2L, SELLER_ID, new BigDecimal("10000"),
-                new BigDecimal("3000"), new BigDecimal("12000"), LocalDateTime.now().minusMinutes(1), "음수"));
+                new BigDecimal("3000"), new BigDecimal("12000"), LocalDateTime.now().minusMinutes(1), "음수", null));
 
         assertThat(payoutService.payoutDue()).isEqualTo(2);
 
@@ -149,7 +149,7 @@ class SettlementPayoutServiceIntegrationTest {
     @DisplayName("전부 반품 정산은 판매액 0이라 정산금 -부담금, 수수료 0, 배송비 0, 부담금으로 지급 요청한다")
     void requestsReturnedSettlement() {
         Settlement settlement = save(Settlement.createReturnedSettlement(1L, SELLER_ID, new BigDecimal("9000"),
-                LocalDateTime.now().minusMinutes(1), "몬스테라 외 1건"));
+                LocalDateTime.now().minusMinutes(1), "몬스테라 외 1건", null));
 
         assertThat(payoutService.payoutDue()).isEqualTo(1);
 
@@ -162,7 +162,7 @@ class SettlementPayoutServiceIntegrationTest {
     @DisplayName("배송비가 없는 정산(옛 토픽으로만 받음)은 배송비 0으로 지급 요청한다")
     void requestsZeroShippingFeeWhenAbsent() {
         Settlement settlement = save(Settlement.createSettlement(1L, SELLER_ID, new BigDecimal("30000"), null,
-                BigDecimal.ZERO, LocalDateTime.now().minusMinutes(1), "몬스테라"));
+                BigDecimal.ZERO, LocalDateTime.now().minusMinutes(1), "몬스테라", null));
 
         payoutService.payoutDue();
 
@@ -262,7 +262,7 @@ class SettlementPayoutServiceIntegrationTest {
     @DisplayName("음수 정산(회수)도 SettlementCompleted로 기록되고 payoutAmount가 음수다")
     void negativeSettlementRecordsNegativePayout() {
         save(Settlement.createSettlement(1L, SELLER_ID, new BigDecimal("10000"),
-                new BigDecimal("3000"), new BigDecimal("12000"), LocalDateTime.now().minusMinutes(1), "음수"));
+                new BigDecimal("3000"), new BigDecimal("12000"), LocalDateTime.now().minusMinutes(1), "음수", null));
 
         payoutService.payoutDue();
 
@@ -331,7 +331,7 @@ class SettlementPayoutServiceIntegrationTest {
     @DisplayName("다음 시도 시각 전인 정산과 COMPLETED 정산은 집지 않는다")
     void skipsNotDueAndCompleted() {
         save(Settlement.createSettlement(1L, SELLER_ID, new BigDecimal("30000"), null, BigDecimal.ZERO,
-                LocalDateTime.now().plusMinutes(1), "아직"));
+                LocalDateTime.now().plusMinutes(1), "아직", null));
         Settlement completed = pending(2L, 1);
         transactionTemplate.executeWithoutResult(status ->
                 settlementRepository.findById(completed.getId()).orElseThrow().complete(LocalDateTime.now()));
@@ -521,7 +521,8 @@ class SettlementPayoutServiceIntegrationTest {
     // minutesAgo분 전부터 지급 대상인 PENDING 정산 (판매액 30000 → 수수료 1500, 정산금 28500)
     private Settlement pending(long sellerOrderId, int minutesAgo) {
         return save(Settlement.createSettlement(sellerOrderId, SELLER_ID, new BigDecimal("30000"),
-                new BigDecimal("3000"), BigDecimal.ZERO, LocalDateTime.now().minusMinutes(minutesAgo), "몬스테라 외 1건"));
+                new BigDecimal("3000"), BigDecimal.ZERO, LocalDateTime.now().minusMinutes(minutesAgo), "몬스테라 외 1건",
+                null));
     }
 
     // 커밋된 outbox_event 행 (오래된 순)

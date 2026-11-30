@@ -12,13 +12,8 @@ import java.util.List;
 
 /**
  * 회원 토큰 폐기 시각 (#409). member가 쓰고 Gateway TokenRevocationChecker가 읽는다.
- * - 키 auth:revoked-member:{memberId}, 값 = 폐기 시각(초). Gateway는 iat <= 값인 Access를 거절한다
- * - 최초 기록과 재처리가 같은 Lua를 쓴다: 폐기 시각은 뒤로 밀리지 않는다
- *   · 저장된 값이 더 최신이면 값 · 만료 유지
- *   · 같은 폐기 시각이면 더 긴 보관 기한을 유지 (보관 여유 설정을 바꾸는 배포 대비)
- *   · 더 오래됐거나 숫자가 아니거나 없으면 새 값으로 기록
- * - TTL은 호출하는 쪽이 DB 시각으로 계산한 밀리초. 0 이하면 기록하지 않는다(호출 전에 걸러야 함)
- * Redis 오류는 그대로 올려 보낸다 (기록 실패를 성공으로 숨기지 않음).
+ * 키 auth:revoked-member:{memberId}, 값 = 폐기 시각(초). Gateway는 iat <= 값인 Access를 거절한다.
+ * 최초 기록과 재처리가 같은 Lua를 써서 폐기 시각이 뒤로 밀리지 않는다 (더 최신 값이 있으면 유지)
  */
 @Component
 @RequiredArgsConstructor

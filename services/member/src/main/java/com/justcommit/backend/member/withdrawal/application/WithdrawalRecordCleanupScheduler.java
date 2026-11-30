@@ -10,11 +10,9 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 
-// 탈퇴 기록 정리 (docs/reference/schedulers.md 「탈퇴 기록 정리」, #407)
-// 재가입 제한 기간(30일)이 지난 탈퇴 기록을 지운다. 판정은 RejoinRestriction이 DB 시각으로 직접 하므로,
-// 이 작업이 늦어도 가입 결과는 바뀌지 않고 해시를 늦게 지울 뿐이다
-// 같은 조건의 삭제는 여러 번 돌아도 결과가 같아 중복 실행 방지(잠금)를 두지 않는다
-// 스케줄링은 common-messaging-outbox(@EnableScheduling)가 켬. 끄려면 member.withdrawal-record.cleanup.enabled=false
+// 탈퇴 기록 정리 (docs/reference/schedulers.md 「탈퇴 기록 정리」, #407): 재가입 제한 기간(30일)이 지난 탈퇴 기록을 지운다
+// 재가입 판정은 RejoinRestriction이 DB 시각으로 직접 하므로, 이 작업이 늦어도 가입 결과는 바뀌지 않는다
+// 여러 번 돌아도 결과가 같아 잠금을 두지 않는다. 끄려면 member.withdrawal-record.cleanup.enabled=false
 @Slf4j
 @Component
 @RequiredArgsConstructor

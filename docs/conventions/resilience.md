@@ -2,7 +2,7 @@
 
 > 언제 읽나: 외부 호출이나 서비스 간 호출의 실패 처리를 정할 때
 
-> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: Miro 14, 노션 기획안 「장애 처리」
+> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro 14, 노션 기획안 「장애 처리」
 
 ## 공통값
 
@@ -28,6 +28,9 @@
 | Gateway → Redis (토큰 폐기 확인) | 명령 1초 | 없음 | Fail-closed: 503 (확인 못 한 토큰은 통과시키지 않음) |
 | Gateway → Redis (요청 수 제한) | 명령 1초 | 없음 | SCG 기본대로 통과 (제한 없이 진행) |
 | 내부 REST (기본) | 1초 / 3초 | 연결 실패만 1회 | 조회는 fallback, 돈 · 상태는 결과 불명 처리 |
+| settlement → payment 정산 지급 | 1초 / 3초 | 연결 실패만 1회 | 4xx, 5xx, 응답 타임아웃, 연결 실패 모두 정산을 `FAILED`로 두고(`last_error`에 원인 구분), 정산 지급 큐가 같은 `settlementId` 멱등 키로 포기 없이 다시 보냄. 응답 타임아웃(결과 불명)도 되돌리지 않고 같은 키로 다시 보내 결과를 맞춤. 간격 → [스케줄러 표](../reference/schedulers.md) |
+| settlement → payment 정산 원장 조회 (정산 대사) | 1초 / 3초 | 연결 실패만 1회 | 조회라 fallback 없이 그 배치(100개)만 건너뛰고 불일치를 기록하지 않음. 일부 배치면 `PARTIAL`, 모두면 `FAILED`. 다음 날 회차가 다시 봄 |
+| settlement → market 정산 대상 조회 (판매자 주문 대사) | 1초 / 3초 | 연결 실패만 1회 | 조회라 fallback 없이 이번 회차를 `FAILED`로 끝내고 불일치를 기록하지 않음. 다음 날 회차가 겹치는 기간을 다시 봄 |
 | market → product 예약 | 1초 / 3초 (product 처리 상한 2초) | 연결 실패만 1회 | 주문 실패. 응답 타임아웃이면 다시 호출하지 않고 주문 실패 + `market.order-failed.v1`로 해제 |
 | market → payment 결제 | 1초 / 3초 | 연결 실패만 1회 | 4xx와 첫 호출의 연결 실패는 확정 실패라 예약 해제 후 실패. 응답 타임아웃, 5xx, Saga 복구 중 연결 실패는 결과 불명 → `PAYMENT_PROCESSING` 유지, Saga 복구가 같은 orderId로 다시 호출 → [ADR 0023](../decisions/0023-order-payment-transaction-saga.md) |
 | market → payment 환불 | 1초 / 3초 | 연결 실패만 1회 | 타임아웃이면 결과 불명 → 주문상품 「취소 중」, Saga 복구가 같은 키로 다시 요청, 5번 안 되면 `REVIEW_REQUIRED` |

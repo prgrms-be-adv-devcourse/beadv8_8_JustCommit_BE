@@ -396,6 +396,19 @@ class ChatbotIntegrationTest {
     }
 
     @Test
+    @DisplayName("[#612] 질문에 품종 이름이 있으면 최소 유사도 미만이어도 그 품종 문서를 맨 앞 근거로 넣는다")
+    void speciesNameInQuestionComesFirst() throws Exception {
+        speciesVector(93, "산세베리아 그늘에서도 잘 자람");
+        speciesVector(62, "몬스테라 건조하게");
+
+        JsonNode data = data(send(MEMBER_A, null, "어두운 방에서 몬스테라 키워도 돼?"));
+
+        assertThat(data.get("species").valueStream().map(s -> s.get("speciesId").asInt()).toList())
+                .containsExactly(62, 93);
+        assertThat(answerGenerator.prompts.get(0).userMessage()).contains("<species name=\"몬스테라\">", "몬스테라 건조하게");
+    }
+
+    @Test
     @DisplayName("빈 질문 · 300자 넘는 질문은 400, 토큰이 없으면 401")
     void validatesInput() throws Exception {
         assertThat(send(MEMBER_A, null, " ").statusCode()).isEqualTo(400);

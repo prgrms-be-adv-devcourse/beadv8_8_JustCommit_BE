@@ -9,6 +9,7 @@ import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,7 +68,7 @@ class VectorQueryParameterTypeIntegrationTest {
     @DisplayName("품종 검색 쿼리를 같은 커넥션에서 12번 실행해도 질의 벡터는 vector 타입 파라미터로 넘긴다")
     void speciesSearchBindsVectorParameter() {
         List<String> types = runOnOneConnection(
-                () -> assertThat(speciesRepository.findSimilarSpecies(queryVector(), 0.0, 5)).hasSize(2),
+                () -> assertThat(speciesRepository.findSimilarSpecies(queryVector(), 0.0, 5, Map.of(62, 4))).hasSize(2),
                 "%FROM species_vector_store s%");
 
         assertThat(types).contains("vector").doesNotContain("character varying", "text");

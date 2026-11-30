@@ -8,6 +8,7 @@
   product_search_stage_seconds   상품 키워드 검색  total · opensearch · opensearch_took · db · fallback
   ai_species_search_stage_seconds 품종 의미 검색   total · embedding · vector_search · product_lookup
   ai_chatbot_stage_seconds        챗봇 메시지      total · history · embedding · product_search · species_search · search · answer · save
+  ai_chatbot_stream_stage_seconds 챗봇 스트리밍(#635) 위 단계 + first_delta (요청 시작부터 첫 글자를 보낼 때까지)
 같은 구간의 HTTP 응답 시간(서비스 http.server.requests, Gateway)도 함께 뽑아 단계 합과 비교한다.
 
 사용 (운영 Grafana를 거쳐 Prometheus 조회, 토큰은 환경변수 GRAFANA_SERVICE_ACCOUNT_TOKEN → docs/infra/observability.md):
@@ -48,10 +49,19 @@ TARGETS = {
         'stages': ['total', 'history', 'embedding', 'product_search', 'species_search', 'search', 'answer', 'save'],
         'uri': '/api/v1/chatbot/messages',
     },
+    'chatbot-stream': {
+        'title': '챗봇 스트리밍 POST /api/v1/chatbot/messages/stream',
+        'metric': 'ai_chatbot_stream_stage_seconds',
+        'service': 'ai',
+        'stages': ['total', 'history', 'embedding', 'product_search', 'species_search', 'search', 'first_delta',
+                   'answer', 'save'],
+        'uri': '/api/v1/chatbot/messages/stream',
+    },
 }
 # opensearch_took은 opensearch 안에 들어 있는 값이라 「가장 느린 단계」 비교에서 뺀다
 # search(#636): 챗봇 상품 · 품종 검색을 동시에 한 전체라 두 검색 단계와 겹친다
-NOT_A_STEP = {'total', 'opensearch_took', 'search'}
+# first_delta(#635): 요청 시작부터 재서 앞 단계와 겹친다
+NOT_A_STEP = {'total', 'opensearch_took', 'search', 'first_delta'}
 
 
 HEADERS = {}
@@ -158,7 +168,7 @@ def main():
     results = {}
     for name in a.only or list(TARGETS):
         results[name] = report(a.prometheus, name, TARGETS[name], end.timestamp(), window)
-    if {'species', 'chatbot'} & set(a.only or TARGETS):
+    if {'species', 'chatbot', 'chatbot-stream'} & set(a.only or TARGETS):
         results['embedding_cache'] = embedding_cache(a.prometheus, end.timestamp(), window)
     if a.json:
         with open(a.json, 'w', encoding='utf-8') as f:

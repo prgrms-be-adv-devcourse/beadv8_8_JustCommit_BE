@@ -17,13 +17,9 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * 회원 행 잠금 + 대기 제한 (#409, #419). 로그인 · 소셜 로그인 · 재발급 · 폐기 · 배송지 추가 · 기본 변경 ·
- * 판매자 등록 · 닉네임 변경이 같은 회원 행 잠금으로 줄을 선다.
- * - 잠그기 직전에 같은 트랜잭션에 lock_timeout을 걸고(set_config(..., true) = SET LOCAL), 잠금 조회가 정상 반환되면
- *   이전 값으로 되돌린다. 그 뒤 저장 쿼리(UNIQUE 확인 대기 등)에는 이 제한이 걸리지 않는다
- * - 대기 제한을 넘으면 PostgreSQL이 55P03(lock_not_available)을 내고, 이것만 409 MEMBER_BUSY로 바꾼다.
- *   BusinessException은 런타임 예외라 트랜잭션은 롤백된다
- * - 잠금 한 번마다의 대기 제한이다. 더 짧은 statement_timeout이 있으면 쿼리가 먼저 끝날 수 있다
+ * 회원 행 잠금 + 대기 제한 (#409, #419). 로그인 · 재발급 · 폐기 · 배송지 · 판매자 등록 · 닉네임 변경이 같은 회원 행 잠금으로 줄을 선다.
+ * 잠그기 직전에 lock_timeout을 SET LOCAL로 걸고 잠금 뒤 되돌린다 (이후 저장 쿼리에는 제한이 걸리지 않게).
+ * 대기 제한을 넘은 경우(PostgreSQL 55P03)만 409 MEMBER_BUSY로 바꾼다
  */
 @Slf4j
 @Component

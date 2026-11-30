@@ -1,0 +1,1 @@
+- 2026-11-30 · perf/search-chatbot.md · 「운영 재측정 (#698)」 추가: 배포 뒤 품종 `vector_search` p50 71 → 7ms, 챗봇 `search` 34 → 11ms (#698)

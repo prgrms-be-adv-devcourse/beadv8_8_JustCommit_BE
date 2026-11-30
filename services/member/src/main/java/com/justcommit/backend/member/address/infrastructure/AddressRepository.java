@@ -26,6 +26,5 @@ public interface AddressRepository extends JpaRepository<Address, Long> {
   // 배송지 목록 - 기본 배송지 먼저, 나머지는 최근 등록 순
   List<Address> findAllByMemberIdOrderByIsDefaultDescIdDesc(Long memberId);
 
-  // 회원 배송지 개수 (최대 10개)
   long countByMemberId(Long memberId);
 }

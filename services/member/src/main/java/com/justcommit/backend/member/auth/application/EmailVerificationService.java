@@ -7,6 +7,7 @@ import com.justcommit.backend.member.auth.domain.VerificationBinding;
 import com.justcommit.backend.member.auth.infrastructure.mail.VerificationMailSender;
 import com.justcommit.backend.member.auth.infrastructure.redis.EmailVerificationRedisStore;
 import com.justcommit.backend.member.config.MailExecutorConfig;
+import com.justcommit.backend.member.domain.MemberEmail;
 import com.justcommit.backend.member.domain.exception.EmailCooldownException;
 import com.justcommit.backend.member.domain.exception.MemberErrorCode;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
@@ -20,7 +21,6 @@ import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.Locale;
 import java.util.Optional;
 
 // 이메일 인증번호 발송·확인
@@ -63,7 +63,7 @@ public class EmailVerificationService {
   // 인증번호 발송 (공개 경로): 목적 확인 -> 가입 여부 · 재가입 제한 확인(가입 목적) -> 번호 발송
   public EmailSendResult sendCode(String rawEmail, EmailPurpose purpose) {
     requireSupported(purpose);
-    String email = normalize(rawEmail);
+    String email = MemberEmail.normalize(rawEmail);
     if (purpose == EmailPurpose.PASSWORD_RESET) {
       sendResetCode(email);
       return new EmailSendResult(CODE_TTL.toSeconds(), EmailSendPolicy.COOLDOWN.toSeconds());
@@ -81,7 +81,7 @@ public class EmailVerificationService {
   // 재설정 목적은 인증 완료 표시 대신 일회용 재설정 토큰을 돌려준다 (가입은 빈 결과)
   public EmailVerifyResult verifyCode(String rawEmail, String code, EmailPurpose purpose) {
     requireSupported(purpose);
-    String email = normalize(rawEmail);
+    String email = MemberEmail.normalize(rawEmail);
     EmailVerificationRedisStore.VerifyOutcome outcome =
         store.verifyCode(purpose, email, code, MAX_WRONG_ATTEMPTS, CODE_TTL);
     if (purpose == EmailPurpose.PASSWORD_RESET) {
@@ -120,14 +120,8 @@ public class EmailVerificationService {
     return VerificationBinding.fromBinding(outcome.binding());
   }
 
-  // 비밀번호 재설정 인증번호 발송 (#412): 가입 여부 · 로그인 방식이 드러나지 않게 모든 경우 같은 결과로 끝낸다
-  // - 재발송 제한 · 하루 한도: 자리를 못 잡았으니 되돌릴 것 없이 끝
-  // - 자리는 재설정 대상인지와 관계없이 똑같이 잡는다 (하루 횟수도 똑같이 세어, 한도에 걸리는지로 가입 여부를 알 수 없게)
-  // - 대상이면 발송 당시 회원 id · 인증 버전을 번호에 묶어 저장하고 재설정 문구로 메일
-  // - 번호 저장 거절(다른 요청이 자리를 잡음) · 메일 작업 제출 거절: 이 요청의 예약만 되돌리고 끝
-  // - SMTP 실패는 응답과 별개로 메일 스레드에서 이 요청의 예약을 되돌림 (sendCodeMail)
-  // - 메일 스레드는 SMTP 직전에 이 번호가 아직 현재 번호인지 확인하고, 아니면 보내지 않음 (sendCodeMail)
-  // - Redis · DB 장애는 감추지 않는다 (예외가 그대로 올라가 서버 오류로 처리됨)
+  // 비밀번호 재설정 인증번호 발송 (#412). 가입 여부가 드러나지 않게, 재설정 대상이 아니어도
+  // 재발송 제한 · 하루 횟수를 똑같이 잡고 같은 결과로 끝낸다 (메일 실패 시 되돌리기는 sendCodeMail)
   private void sendResetCode(String email) {
     EmailVerificationRedisStore.SendResult slot = store.tryAcquireSend(EmailSendQuota.PASSWORD_RESET, email,
         EmailSendPolicy.COOLDOWN, EmailSendPolicy.DAILY_LIMIT, EmailSendPolicy.DAILY_WINDOW);
@@ -184,13 +178,9 @@ public class EmailVerificationService {
     return new EmailSendResult(CODE_TTL.toSeconds(), EmailSendPolicy.COOLDOWN.toSeconds());
   }
 
-  // 메일 스레드에서 실행 (가입 · 계좌 변경 · 재설정 공통): SMTP 실패면 이 요청이 만든 번호 · 재발송 제한 · 하루 횟수만 되돌려
-  // 다시 요청할 수 있게 함 (늦게 실패해도 그 사이 다른 요청이 만든 번호 · 재발송 제한은 지우지 않음, 서버 쪽 실패는 하루 횟수에 넣지 않음)
-  // SMTP 실패만 정리한다: Spring 메일 발송은 전송 · 인증 · 메시지 오류를 MailException으로 바꿔 던짐.
-  // 그 밖의 예외와 되돌리기 중 Redis 오류는 작업 밖으로 전파 (정리 실패 시 재발송 제한은 최대 60초, 번호는 자체 TTL까지 남음)
-  // SMTP 직전에 이 번호가 아직 현재 번호인지 확인: 대기열에 있는 동안 다른 요청이 번호를 바꿨거나 번호가 만료 · 사용됐으면
-  // 보내도 쓸 수 없는 번호라 건너뛴다 (예약은 되돌리지 않음: 번호는 이미 다른 요청 것이거나 없고, 하루 횟수는 실제 요청이었음)
-  // 확인 직후 번호가 바뀌는 짧은 구간은 남는다 (발송을 잠그지는 않음)
+  // 메일 스레드에서 실행 (가입 · 계좌 변경 · 재설정 공통)
+  // SMTP 직전에 이 번호가 아직 현재 번호인지 확인하고, 아니면(다른 요청이 바꿈 · 만료 · 사용) 쓸 수 없는 번호라 보내지 않는다
+  // SMTP 실패(MailException)면 이 요청이 만든 번호 · 재발송 제한 · 하루 횟수만 되돌려 다시 요청할 수 있게 한다
   private void sendCodeMail(String email, String code, EmailPurpose purpose, String requestId) {
     if (!store.isCurrentCode(purpose, email, requestId)) {
       log.warn("현재 유효한 인증번호가 없어 발송을 건너뜀: purpose={}", purpose);
@@ -237,11 +227,6 @@ public class EmailVerificationService {
     if (purpose != EmailPurpose.SIGNUP && purpose != EmailPurpose.PASSWORD_RESET) {
       throw new BusinessException(MemberErrorCode.EMAIL_PURPOSE_NOT_SUPPORTED);
     }
-  }
-
-  // 대소문자,앞뒤 공백 차이로 다른 키가 생기지 않게
-  private String normalize(String email) {
-    return email.trim().toLowerCase(Locale.ROOT);
   }
 
   // 000000 ~ 999999

@@ -29,6 +29,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -212,6 +213,8 @@ public class ReviewReadService {
 
   // 판매자 리뷰 집계 (#583). 평균 · 전체 수 · 별점별 개수는 태그와 조인하지 않은 별점별 집계 하나에서 계산해
   // 태그가 여러 개인 리뷰도 한 번만 들어간다. 태그별 개수는 따로 센다
+  // 두 집계를 다른 쿼리로 읽으므로 REPEATABLE_READ로 같은 시점의 데이터를 본다 (#722, 읽기 전용이라 직렬화 실패 없음)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public ReviewSummaryResponse summary(Long sellerId) {
     Map<BigDecimal, Long> countsByRating = new TreeMap<>(); // BigDecimal compareTo로 비교 (5.0과 5.00을 같게)
     long reviewCount = 0;

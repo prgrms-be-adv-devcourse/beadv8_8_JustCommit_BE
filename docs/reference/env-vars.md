@@ -1,7 +1,7 @@
 # 환경변수
 
 > 언제 읽나: 환경변수 · 비밀값을 추가하거나 찾을 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: Miro A3
+> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro A3
 
 ## 변수 표
 
@@ -24,6 +24,7 @@
 | `MEMBER_SERVICE_URL` · `PRODUCT_SERVICE_URL` · `MARKET_SERVICE_URL` · `PAYMENT_SERVICE_URL` · `SETTLEMENT_SERVICE_URL` · `NOTIFICATION_SERVICE_URL` · `AI_SERVICE_URL` | Gateway | 라우팅할 서비스 주소. 없으면 로컬 포트(8081 ~ 8086 · ai 8087) |
 | `MARKET_SERVICE_URL` · `PAYMENT_SERVICE_URL` · `SETTLEMENT_SERVICE_URL` | member | 탈퇴 확인 내부 API 그룹 주소. 없으면 로컬 포트(8083 · 8084 · 8085) |
 | `PRODUCT_SERVICE_URL` · `PAYMENT_SERVICE_URL` · `SETTLEMENT_SERVICE_URL` · `AI_SERVICE_URL` | market | 내부 API 그룹 주소. 없으면 로컬 포트(8082 · 8084 · 8085 · 8087) |
+| `MARKET_SERVICE_URL` | settlement | 판매자 주문 대사의 정산 대상 판매자 주문 조회 그룹 주소. 없으면 로컬 포트(8083). 운영은 `deploy/scripts/make-env.sh`가 K3s market NodePort(`http://$APP_IP:30083`)로 `settlement.env`에 넣음 |
 | `TRACING_EXPORT_ENABLED` · `OTLP_TRACING_ENDPOINT` | 모든 서비스 · Gateway | 추적(span)을 OTLP로 보낼지 · 보낼 곳. 없으면 보내지 않음(로컬). 운영은 `true` · `http://10.0.7.76:4318/v1/traces`(앱 서버 Alloy)를 compose `x-tracing-env` · K3s `replant-endpoints`가 넣음 (비밀값 아님) |
 | `MEMBER_SERVICE_URL` | payment | 계좌 조회 내부 API 그룹 주소. 없으면 로컬 포트(8081) |
 | `BANK_MODE` | payment | 인출 지급 은행 구현. 없으면 `fake`(메모리에서 항상 성공), `http`면 모의 은행 서버로 지급. 운영은 `make-env.sh`가 `http`로 넣음 (모의 은행 서버 503-bank) |

@@ -164,6 +164,7 @@ write() { cat > "$S/$1.env"; chmod 600 "$S/$1.env"; echo "  작성: $1.env"; }
 {
   common_db settlement
   echo "INTERNAL_API_KEY=$(sh_ INTERNAL_API_KEY)"
+  echo "MARKET_SERVICE_URL=http://$APP_IP:30083"   # 판매자 주문 대사의 market 조회 (K3s market NodePort)
 } | write settlement
 
 {

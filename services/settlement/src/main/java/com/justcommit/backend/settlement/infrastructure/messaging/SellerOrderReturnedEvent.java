@@ -5,7 +5,7 @@ import java.time.LocalDateTime;
 
 // market의 SellerOrderReturned payload: 전부 반품 (docs/reference/kafka-topics.md 「payload」, #432).
 // sellerBurdenAmount: 판매자 부담금 = 반품 완료된 반품 배송비 합 + 원래 배송비. 배송비가 0원이면 0일 수 있다
-// returnedAt: 판매자 주문 종료 시각. 받기만 하고 정산에 쓰지 않는다
+// returnedAt: 판매자 주문 종료 시각. 정산의 seller_order_closed_at으로 저장한다 (판매자 주문 대사 기준)
 public record SellerOrderReturnedEvent(
         Long sellerOrderId,
         Long sellerId,

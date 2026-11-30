@@ -1,7 +1,7 @@
 # 관측 (로그 · 지표 · 알림)
 
 > 언제 읽나: 로그 형식, 추적, 대시보드, 알림을 다룰 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: Miro 16, 노션 「정책 정리」 10.10, ADR 0008 · 0027 · 0034 · 0035
+> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro 16, 노션 「정책 정리」 10.10, ADR 0008 · 0027 · 0034 · 0035
 
 ## 구성
 
@@ -27,6 +27,31 @@
 | Redis | ⬜ 미정 |
 
 대시보드 「서버 CPU」 패널에 CPU steal을 같이 표시합니다. 측정 중 steal이 오르면 t3 크레딧이 바닥나 AWS가 CPU를 묶은 것이므로 그 측정은 무효로 봅니다.
+
+### 회원 탈퇴 구간별 지표
+
+| Prometheus 접두어 | 계측 구간 | `outcome` |
+|---|---|---|
+| `replant_member_withdrawal_parallel_check_seconds` | 최종 탈퇴 POST의 market · payment · settlement 작업 제출부터 대기 · 재시도 · 결과 취합까지. 사전 확인 GET 제외 | `allowed` · `blocked` · `unavailable` · `error` |
+| `replant_member_withdrawal_final_transaction_seconds` | `WITHDRAWN` 최종 트랜잭션 시작부터 커밋 결과를 받거나 예외가 반환될 때까지. 직접 탈퇴와 웹훅 자동 탈퇴 포함. `rolled_back`은 롤백이 확인된 경우(본문 예외로 롤백을 마친 업무 거절 포함, 예: 재확인 뒤 인증 버전 변경 · 이미 탈퇴). `error`는 트랜잭션 시작 실패 · 롤백 실패처럼 본문 밖의 실패 | `committed` · `rolled_back` · `commit_unknown` · `error` |
+| `replant_member_withdrawal_redis_record_cutoff_seconds` | `WITHDRAWN`의 `recordCutoff()` 실행만. 직접 탈퇴와 웹훅 자동 탈퇴의 최초 시도와 재처리를 함께 집계. `unchanged`는 폐기 기준 시각 유지이며 TTL은 바뀔 수 있음 | `updated` · `unchanged` · `error` |
+| `replant_member_withdrawal_kakao_unlink_seconds` | 카카오 `POST /v1/user/unlink` HTTP 교환만. HTTP 400과 카카오 코드 `-101`은 `already_unlinked`. 리디렉션(3xx)은 따라가지 않으며 2xx가 아닌 응답은 모두 `http_error` | `success` · `already_unlinked` · `http_error` · `transport_error` · `error` |
+
+커스텀 태그는 고정된 `outcome`만 사용합니다. 각 구간에 진입한 호출만 표본을 남깁니다. Grafana에서는 아래 쿼리의 접두어를 바꿔 적용합니다.
+
+```promql
+# 15분 표본 수
+sum by (outcome) (increase(replant_member_withdrawal_parallel_check_seconds_count{service="member"}[15m]))
+
+# 15분 평균 (ms)
+1000 * sum by (outcome) (increase(replant_member_withdrawal_parallel_check_seconds_sum{service="member"}[15m]))
+/ (sum by (outcome) (increase(replant_member_withdrawal_parallel_check_seconds_count{service="member"}[15m])) > 0)
+
+# 15분 동안 수집된 시간 창 최댓값 (ms)
+1000 * max by (outcome) (max_over_time(replant_member_withdrawal_parallel_check_seconds_max{service="member"}[15m]))
+```
+
+`increase()`는 구간 경계를 외삽합니다. 평균은 표본 증가분이 있는 구간에 표시합니다. `_max`는 수집 시점의 Micrometer 시간 창 최댓값으로 창이 만료되면 0이 될 수 있습니다. 로컬 회차별 실측과 운영 집계는 별도로 기록합니다.
 
 ## 로그
 
@@ -56,6 +81,9 @@
 | 정산 대사 불일치 | 미해결 대사 불일치 1건 이상 (`max(settlement_reconciliation_mismatches) > 0`). settlement가 수집 때마다 DB에서 셈, DB를 못 읽으면 NaN → [해결 처리](../flows/confirm-settlement.md#정산-대사) | 상태 기준 1번, 반복 1시간 |
 | 정산 대사 실행 실패 | 1시간 안에 `FAILED`(모든 배치 실패 또는 예외로 중단) 또는 `PARTIAL`(일부 배치를 payment 조회 실패로 건너뜀) 실행이 1번 이상 (`sum(increase(settlement_reconciliation_runs_total{result=~"failed\|partial"}[1h])) > 0`). 원인은 `settlement_reconciliation_run`과 settlement 로그 | 즉시 |
 | 정산 대사 미실행 | 마지막 `SUCCEEDED` 실행이 끝난 지 25시간 초과 (성공 이력이 없으면 배포 시각인 `BASELINE` 행 기준) (`time() - max(settlement_reconciliation_last_success_timestamp_seconds) > 90000`). 정상이면 매일 09:40에 성공하므로 다음 날 09:00 부팅 때 약 23시간 20분. 마지막 성공 시각은 `settlement_reconciliation_run`에서 읽어 재시작해도 0이 되지 않음. 배포 직후에는 `BASELINE` 행(배포 시각) 기준이라 첫 09:40 실행 전에는 울리지 않고, 배포 뒤 25시간 안에 한 번도 성공하지 못하면 울림. 기준 행도 없거나(운영자가 테이블을 비움) DB를 못 읽으면 NaN이라 울리지 않음(한계). `custom.settlement.reconciliation.enabled=false`로 끄면 울림(의도), EC2를 하루 넘게 꺼 두면 켠 뒤 09:40 실행 전까지 울릴 수 있음 | 상태 기준 1번, 반복 1시간 |
+| 판매자 주문 대사 불일치 | 미해결 판매자 주문 대사 불일치 1건 이상 (`max(seller_order_reconciliation_mismatches) > 0`). settlement가 수집 때마다 DB에서 셈, DB를 못 읽으면 NaN → [해결 처리](../flows/confirm-settlement.md#판매자-주문-대사) | 상태 기준 1번, 반복 1시간 |
+| 판매자 주문 대사 실행 실패 | 1시간 안에 `FAILED`(market 조회 실패로 기록 없음, 또는 예외로 중단) 실행이 1번 이상 (`sum(increase(seller_order_reconciliation_runs_total{result="failed"}[1h])) > 0`). 원인은 `seller_order_reconciliation_run`과 settlement 로그 | 즉시 |
+| 판매자 주문 대사 미실행 | 마지막 `SUCCEEDED` 실행이 끝난 지 25시간 초과 (성공 이력이 없으면 배포 시각인 `BASELINE` 행 기준) (`time() - max(seller_order_reconciliation_last_success_timestamp_seconds) > 90000`). 기준 시각을 읽는 방법과 한계는 정산 대사 미실행과 같음. `custom.settlement.seller-order-reconciliation.enabled=false`로 끄면 울림(의도) | 상태 기준 1번, 반복 1시간 |
 | `REVIEW_REQUIRED` | 결제 확인 필요 주문 1건 이상 (`max(market_orders_review_required) > 0`) → [처리 순서](payment-review-runbook.md) | 상태 기준 1번, 반복 1시간 |
 | 카카오 연결 해제 웹훅 저장 실패 | 5분 동안 수신 기록 저장 실패 1건 이상 (`sum by (service) (increase(replant_kakao_unlink_receive_failures_total[5m])) > 0`). 200으로 응답해 5xx 알림에 안 잡히고 카카오가 다시 보내지 않음 → [대응](../flows/signup-and-replica.md#운영-알림과-대응) | 즉시 |
 | 카카오 연결 해제 웹훅 처리 멈춤 | 재시도를 다 쓴 `FAILED` 기록 1건 이상 (`max by (service) (replant_kakao_unlink_failed) > 0`). member가 수집 때마다 DB에서 세고, 여러 인스턴스가 같은 DB를 보므로 `max`. DB를 못 읽으면 NaN(배송 지연 지표와 같은 방식, `noDataState: OK`). NaN은 데이터 없음으로 보지 않을 수 있어 이미 울린 알림이 해소로 바뀔 수 있음(한계) → [대응](../flows/signup-and-replica.md#운영-알림과-대응) | 상태 기준 1번, 반복 1시간 |

@@ -5,10 +5,14 @@ import com.justcommit.backend.common.client.exception.InternalApiResultUnknownEx
 import com.justcommit.backend.common.client.exception.InternalApiUnavailableException;
 import com.justcommit.backend.common.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -70,10 +74,27 @@ public class GlobalExceptionHandler {
         return toResponse(CommonErrorCode.RESOURCE_NOT_FOUND);
     }
 
-    // 지원하지 않는 HTTP 메서드
+    // 지원하지 않는 HTTP 메서드. 쓸 수 있는 메서드는 Allow 헤더로 알려 줌 (405에는 Allow 필수, RFC 9110)
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(HttpRequestMethodNotSupportedException e) {
-        return toResponse(CommonErrorCode.METHOD_NOT_ALLOWED);
+        return toResponse(CommonErrorCode.METHOD_NOT_ALLOWED, e.getHeaders());
+    }
+
+    // 지원하지 않는 요청 본문 형식 (예: JSON API에 Content-Type: text/plain)
+    // 없으면 아래 Exception 핸들러가 잡아 클라이언트 실수가 500 + 에러 로그가 됨
+    // 지원하는 형식을 Accept(PATCH면 Accept-Patch도) 헤더로 알려 줌 (Spring 예외가 만들어 둔 헤더를 그대로 전달)
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException e) {
+        return toResponse(CommonErrorCode.UNSUPPORTED_MEDIA_TYPE, e.getHeaders());
+    }
+
+    // 클라이언트가 받을 수 있는 형식(Accept)으로 응답할 수 없음 (예: Accept: text/html)
+    // JSON 본문을 붙이면 그 본문도 쓸 수 없으므로 본문 없이 406만 보내고, 응답할 수 있는 형식은 Accept 헤더로 알려 줌
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<Void> handleNotAcceptable(HttpMediaTypeNotAcceptableException e) {
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .headers(e.getHeaders())
+                .build();
     }
 
     // 다른 서비스에 연결하지 못함 (재시도해도 안전)
@@ -110,6 +131,13 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ApiResponse<Void>> toResponse(ErrorCode errorCode) {
         return toResponse(errorCode, errorCode.getMessage());
+    }
+
+    // Spring 예외가 만들어 둔 헤더(Allow · Accept 등)를 응답에 그대로 붙일 때
+    private ResponseEntity<ApiResponse<Void>> toResponse(ErrorCode errorCode, HttpHeaders headers) {
+        return ResponseEntity.status(errorCode.getStatus())
+                .headers(headers)
+                .body(ApiResponse.error(errorCode));
     }
 
     private ResponseEntity<ApiResponse<Void>> toResponse(ErrorCode errorCode, String message) {

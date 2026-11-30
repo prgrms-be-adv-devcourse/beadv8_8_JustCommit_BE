@@ -77,10 +77,15 @@ public class Settlement extends BaseTimeEntity {
     @Column(name = "item_summary")
     private String itemSummary;
 
+    // 판매자 주문 종료 시각: market이 정산 이벤트에 넣은 종료 시각(seller_order.confirmed_at)과 같은 값.
+    // 판매자 주문 대사가 고아 정산을 같은 기준으로 찾는다. 칸이 생기기 전 정산과 시각 없이 온 이벤트로 만든 정산은 null
+    @Column(name = "seller_order_closed_at")
+    private LocalDateTime sellerOrderClosedAt;
 
     private Settlement(Long sellerOrderId, Long sellerId,
                        BigDecimal saleAmount, BigDecimal fee, BigDecimal shippingFee,
-                       BigDecimal sellerBurdenAmount, LocalDateTime requestedAt, String itemSummary) {
+                       BigDecimal sellerBurdenAmount, LocalDateTime requestedAt, String itemSummary,
+                       LocalDateTime sellerOrderClosedAt) {
         this.sellerOrderId = sellerOrderId;
         this.sellerId = sellerId;
         this.saleAmount = saleAmount;
@@ -92,6 +97,7 @@ public class Settlement extends BaseTimeEntity {
         this.attemptCount = 0;
         this.nextAttemptAt = requestedAt;
         this.itemSummary = itemSummary;
+        this.sellerOrderClosedAt = sellerOrderClosedAt;
     }
 
     // 정산은 PENDING으로 만들고 requestedAt부터 지급 대상이 된다
@@ -102,7 +108,8 @@ public class Settlement extends BaseTimeEntity {
             BigDecimal shippingFee,
             BigDecimal sellerBurdenAmount,
             LocalDateTime requestedAt,
-            String itemSummary
+            String itemSummary,
+            LocalDateTime sellerOrderClosedAt
     ) {
         validateAmount(saleAmount);
         validateSellerBurdenAmount(sellerBurdenAmount);
@@ -117,7 +124,8 @@ public class Settlement extends BaseTimeEntity {
                 shippingFee,
                 sellerBurdenAmount,
                 requestedAt,
-                itemSummary
+                itemSummary,
+                sellerOrderClosedAt
         );
     }
 
@@ -129,7 +137,8 @@ public class Settlement extends BaseTimeEntity {
             Long sellerId,
             BigDecimal sellerBurdenAmount,
             LocalDateTime requestedAt,
-            String itemSummary
+            String itemSummary,
+            LocalDateTime sellerOrderClosedAt
     ) {
         validateSellerBurdenAmount(sellerBurdenAmount);
 
@@ -141,7 +150,8 @@ public class Settlement extends BaseTimeEntity {
                 BigDecimal.ZERO,
                 sellerBurdenAmount,
                 requestedAt,
-                itemSummary
+                itemSummary,
+                sellerOrderClosedAt
         );
     }
 

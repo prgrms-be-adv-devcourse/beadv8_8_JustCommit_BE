@@ -6,8 +6,8 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import static com.justcommit.backend.member.presentation.validation.MemberValidation.*;
+import static com.justcommit.backend.member.presentation.RequestValues.blankToNull;
 
-// 배송지 등록
 public record AddressCreateRequest(
         @NotBlank(message = "받는 사람 이름을 입력해주세요.")
         @Size(max = RECIPIENT_NAME_MAX_LENGTH, message = "받는 사람 이름은 20자 이하여야 합니다.")
@@ -36,11 +36,5 @@ public record AddressCreateRequest(
   public AddressCreateCommand toCommand() {
     return new AddressCreateCommand(recipientName, recipientPhone, zipcode, address1,
             blankToNull(address2), blankToNull(addressName), isDefault);
-  }
-
-  // 선택 입력값은 빈 문자열("", "  ")을 NULL로 통일
-  // TODO: 세미 이후 #101에서 요청 DTO들의 blankToNull 공통화
-  private static String blankToNull(String value) {
-    return (value == null || value.isBlank()) ? null : value;
   }
 }

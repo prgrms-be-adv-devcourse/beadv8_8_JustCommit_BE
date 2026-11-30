@@ -119,7 +119,6 @@ public class JwtProvider {
     return claims;
   }
 
-  // duration을 만료 시각으로 계산
   private Date expiresAfter(Duration duration) {
     return Date.from(Instant.now().plus(duration));
   }

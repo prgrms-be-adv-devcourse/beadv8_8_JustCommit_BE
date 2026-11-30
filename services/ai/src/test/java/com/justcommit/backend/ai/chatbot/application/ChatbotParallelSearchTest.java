@@ -12,6 +12,7 @@ import com.justcommit.backend.ai.chatbot.application.ChatSearchResult.ProductHit
 import com.justcommit.backend.ai.chatbot.infrastructure.ChatSearchRepository;
 import com.justcommit.backend.ai.chatbot.infrastructure.ConversationRepository;
 import com.justcommit.backend.ai.search.application.QueryEmbedder;
+import com.justcommit.backend.ai.search.application.SpeciesNameMatcher;
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository;
 import com.justcommit.backend.ai.search.infrastructure.SpeciesSearchQueryRepository.SimilarSpecies;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -31,11 +32,13 @@ class ChatbotParallelSearchTest {
 
     private final ChatSearchRepository searchRepository = mock(ChatSearchRepository.class);
     private final SpeciesSearchQueryRepository speciesRepository = mock(SpeciesSearchQueryRepository.class);
+    // 이름 일치 없음 (#612 규칙은 SpeciesNameMatcherTest)
+    private final SpeciesNameMatcher nameMatcher = new SpeciesNameMatcher(speciesRepository);
     private final QueryEmbedder embedder = (query, scope) -> new float[] {1f};
     private final AnswerGenerator answerGenerator = mock(AnswerGenerator.class);
 
     private final ChatbotService service = new ChatbotService(mock(ConversationRepository.class), searchRepository,
-            speciesRepository, embedder, answerGenerator, mock(ChatPromptFactory.class),
+            speciesRepository, nameMatcher, embedder, answerGenerator, mock(ChatPromptFactory.class),
             mock(TransactionTemplate.class), 6, 3, 3, 0.28, 0.35, 10, Duration.ofMillis(SPECIES_TIMEOUT_MS),
             new SimpleMeterRegistry());
 
@@ -49,7 +52,7 @@ class ChatbotParallelSearchTest {
             Thread.sleep(DELAY_MS);
             return List.of(PRODUCT);
         });
-        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt())).willAnswer(i -> {
+        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt(), any())).willAnswer(i -> {
             Thread.sleep(DELAY_MS);
             return List.of(new SimilarSpecies(93, "산세베리아", 0.5));
         });
@@ -69,7 +72,7 @@ class ChatbotParallelSearchTest {
     void productFailureIsRethrown() {
         given(searchRepository.findProducts(any(), anyInt(), anyDouble()))
                 .willThrow(new IllegalStateException("DB 연결 실패"));
-        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt())).willReturn(List.of());
+        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt(), any())).willReturn(List.of());
 
         assertThatThrownBy(() -> service.send(1L, null, "어두운 방"))
                 .isExactlyInstanceOf(IllegalStateException.class).hasMessage("DB 연결 실패");
@@ -80,7 +83,7 @@ class ChatbotParallelSearchTest {
     void productFailureDoesNotWaitForSpecies() {
         given(searchRepository.findProducts(any(), anyInt(), anyDouble()))
                 .willThrow(new IllegalStateException("DB 연결 실패"));
-        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt())).willAnswer(i -> {
+        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt(), any())).willAnswer(i -> {
             Thread.sleep(SPECIES_TIMEOUT_MS * 3);
             return List.of();
         });
@@ -95,7 +98,7 @@ class ChatbotParallelSearchTest {
     @DisplayName("품종 검색이 시간 제한을 넘으면 기다리지 않고 품종 검색 실패로 던진다 (#636 리뷰)")
     void speciesSearchTimesOut() {
         given(searchRepository.findProducts(any(), anyInt(), anyDouble())).willReturn(List.of(PRODUCT));
-        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt())).willAnswer(i -> {
+        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt(), any())).willAnswer(i -> {
             Thread.sleep(SPECIES_TIMEOUT_MS * 3);
             return List.of();
         });
@@ -111,13 +114,13 @@ class ChatbotParallelSearchTest {
     void embedsWithMemberScope() {
         List<String> scopes = new java.util.concurrent.CopyOnWriteArrayList<>();
         ChatbotService scoped = new ChatbotService(mock(ConversationRepository.class), searchRepository,
-                speciesRepository, (query, scope) -> {
+                speciesRepository, nameMatcher, (query, scope) -> {
                     scopes.add(scope);
                     return new float[] {1f};
                 }, answerGenerator, mock(ChatPromptFactory.class), mock(TransactionTemplate.class),
                 6, 3, 3, 0.28, 0.35, 10, Duration.ofMillis(SPECIES_TIMEOUT_MS), new SimpleMeterRegistry());
         given(searchRepository.findProducts(any(), anyInt(), anyDouble())).willReturn(List.of(PRODUCT));
-        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt())).willReturn(List.of());
+        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt(), any())).willReturn(List.of());
 
         scoped.send(1L, null, "어두운 방");
         scoped.send(2L, null, "어두운 방");
@@ -130,7 +133,7 @@ class ChatbotParallelSearchTest {
     void productFailureWinsWhenBothFail() {
         given(searchRepository.findProducts(any(), anyInt(), anyDouble()))
                 .willThrow(new IllegalStateException("상품 검색 실패"));
-        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt()))
+        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt(), any()))
                 .willThrow(new IllegalArgumentException("품종 검색 실패"));
 
         assertThatThrownBy(() -> service.send(1L, null, "어두운 방"))
@@ -141,7 +144,7 @@ class ChatbotParallelSearchTest {
     @DisplayName("품종 검색만 실패해도 그 예외를 그대로 던진다")
     void speciesFailureIsRethrown() {
         given(searchRepository.findProducts(any(), anyInt(), anyDouble())).willReturn(List.of(PRODUCT));
-        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt()))
+        given(speciesRepository.findSimilarSpecies(any(), anyDouble(), anyInt(), any()))
                 .willThrow(new IllegalArgumentException("품종 검색 실패"));
 
         assertThatThrownBy(() -> service.send(1L, null, "어두운 방"))

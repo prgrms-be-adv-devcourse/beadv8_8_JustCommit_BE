@@ -3,11 +3,18 @@ package com.justcommit.backend.member.withdrawal.infrastructure.kakao;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.member.domain.exception.MemberErrorCode;
+import com.justcommit.backend.member.withdrawal.infrastructure.metrics.WithdrawalTimers;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
+import io.micrometer.core.instrument.distribution.pause.PauseDetector;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -22,6 +29,11 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 /**
  * 카카오 연결 해제 클라이언트 (#407)를 WireMock(카카오 대역)으로 확인한다.
@@ -38,8 +50,10 @@ class KakaoAdminClientTest {
       .options(wireMockConfig().dynamicPort())
       .build();
 
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+  private final WithdrawalTimers timers = new WithdrawalTimers(registry);
   private final KakaoAdminClient client = new KakaoAdminClient(
-      KAKAO.baseUrl(), ADMIN_KEY, Duration.ofSeconds(1), Duration.ofMillis(500));
+      KAKAO.baseUrl(), ADMIN_KEY, Duration.ofSeconds(1), Duration.ofMillis(500), timers);
 
   @Test
   @DisplayName("성공: 어드민 키 헤더와 폼(target_id_type=user_id, target_id=회원번호)으로 부르고, 내부 키는 보내지 않는다")
@@ -47,6 +61,7 @@ class KakaoAdminClientTest {
     KAKAO.stubFor(post(urlPathEqualTo(UNLINK)).willReturn(okJson("{\"id\":1234567890}")));
 
     client.unlink("1234567890");
+    assertUnlinkCount("success");
 
     KAKAO.verify(postRequestedFor(urlPathEqualTo(UNLINK))
         .withHeader("Authorization", equalTo("KakaoAK " + ADMIN_KEY))
@@ -63,6 +78,7 @@ class KakaoAdminClientTest {
         .willReturn(errorJson(400, "{\"msg\":\"NotRegisteredUserException\",\"code\":-101}")));
 
     assertThatCode(() -> client.unlink("1234567890")).doesNotThrowAnyException();
+    assertUnlinkCount("already_unlinked");
   }
 
   @Test
@@ -97,6 +113,7 @@ class KakaoAdminClientTest {
     KAKAO.stubFor(post(urlPathEqualTo(UNLINK)).willReturn(aResponse().withStatus(500)));
 
     assertUnlinkFailed();
+    assertUnlinkCount("http_error");
   }
 
   @Test
@@ -106,13 +123,86 @@ class KakaoAdminClientTest {
 
     assertUnlinkFailed();
     KAKAO.verify(1, postRequestedFor(urlPathEqualTo(UNLINK)));
+    assertUnlinkCount("transport_error");
+  }
+
+  @Test
+  @DisplayName("리디렉션(3xx)은 따라가지 않고 연결 해제 실패로 본다 (http_error)")
+  void redirectIsUnlinkFailure() {
+    KAKAO.stubFor(post(urlPathEqualTo(UNLINK))
+        .willReturn(aResponse().withStatus(307).withHeader("Location", KAKAO.baseUrl() + "/elsewhere")));
+
+    assertUnlinkFailed();
+    KAKAO.verify(1, postRequestedFor(urlPathEqualTo(UNLINK)));
+    KAKAO.verify(0, postRequestedFor(urlPathEqualTo("/elsewhere")));
+    assertUnlinkCount("http_error");
+    assertThat(registry.get("replant.member.withdrawal.kakao.unlink").tag("outcome", "success").timer().count())
+        .isZero();
   }
 
   @Test
   @DisplayName("어드민 키가 비어 있으면 만들 때 실패 (member가 시작하지 않음)")
   void blankAdminKey() {
-    assertThatThrownBy(() -> new KakaoAdminClient(KAKAO.baseUrl(), " ", Duration.ofSeconds(1), Duration.ofSeconds(3)))
+    assertThatThrownBy(() -> new KakaoAdminClient(
+        KAKAO.baseUrl(), " ", Duration.ofSeconds(1), Duration.ofSeconds(3), timers))
         .isInstanceOf(IllegalStateException.class);
+  }
+
+  private void assertUnlinkCount(String outcome) {
+    assertThat(registry.get("replant.member.withdrawal.kakao.unlink").tag("outcome", outcome).timer().count())
+        .isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("타이머 기록이 실패해도 카카오 연결 해제 결과는 유지한다")
+  void timerFailureDoesNotChangeUnlinkResult() {
+    SimpleMeterRegistry failingRegistry = new SimpleMeterRegistry() {
+      @Override
+      protected Timer newTimer(Meter.Id id, DistributionStatisticConfig config, PauseDetector pauseDetector) {
+        return spy(super.newTimer(id, config, pauseDetector));
+      }
+    };
+    KakaoAdminClient instrumented = new KakaoAdminClient(
+        KAKAO.baseUrl(), ADMIN_KEY, Duration.ofSeconds(1), Duration.ofMillis(500),
+        new WithdrawalTimers(failingRegistry));
+    Timer failedTimer = failingRegistry.get("replant.member.withdrawal.kakao.unlink")
+        .tag("outcome", "success").timer();
+    doThrow(new IllegalStateException("계측 실패")).when(failedTimer).record(anyLong(), eq(TimeUnit.NANOSECONDS));
+    KAKAO.stubFor(post(urlPathEqualTo(UNLINK)).willReturn(okJson("{}")));
+
+    assertThatCode(() -> instrumented.unlink("1234567890")).doesNotThrowAnyException();
+
+    verify(failedTimer).record(anyLong(), eq(TimeUnit.NANOSECONDS));
+
+    Timer failedErrorTimer = failingRegistry.get("replant.member.withdrawal.kakao.unlink")
+        .tag("outcome", "http_error").timer();
+    doThrow(new IllegalStateException("계측 실패")).when(failedErrorTimer)
+        .record(anyLong(), eq(TimeUnit.NANOSECONDS));
+    KAKAO.stubFor(post(urlPathEqualTo(UNLINK)).willReturn(aResponse().withStatus(500)));
+
+    assertUnlinkFailed(instrumented);
+    verify(failedErrorTimer).record(anyLong(), eq(TimeUnit.NANOSECONDS));
+  }
+
+  @Test
+  @DisplayName("타이머 등록이 실패해도 카카오 연결 해제의 성공과 기존 예외는 유지한다")
+  void timerRegistrationFailureDoesNotChangeUnlinkResult() {
+    SimpleMeterRegistry failingRegistry = new SimpleMeterRegistry() {
+      @Override
+      protected Timer newTimer(Meter.Id id, DistributionStatisticConfig config, PauseDetector pauseDetector) {
+        throw new IllegalStateException("계측 등록 실패");
+      }
+    };
+    KakaoAdminClient instrumented = new KakaoAdminClient(
+        KAKAO.baseUrl(), ADMIN_KEY, Duration.ofSeconds(1), Duration.ofMillis(500),
+        new WithdrawalTimers(failingRegistry));
+    assertThat(failingRegistry.getMeters()).isEmpty();
+
+    KAKAO.stubFor(post(urlPathEqualTo(UNLINK)).willReturn(okJson("{}")));
+    assertThatCode(() -> instrumented.unlink("1234567890")).doesNotThrowAnyException();
+
+    KAKAO.stubFor(post(urlPathEqualTo(UNLINK)).willReturn(aResponse().withStatus(500)));
+    assertUnlinkFailed(instrumented);
   }
 
   // ===== 연결 상태 조회 (#422) =====
@@ -158,6 +248,10 @@ class KakaoAdminClientTest {
   }
 
   private void assertUnlinkFailed() {
+    assertUnlinkFailed(client);
+  }
+
+  private void assertUnlinkFailed(KakaoAdminClient client) {
     assertThatThrownBy(() -> client.unlink("1234567890"))
         .isInstanceOfSatisfying(BusinessException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(MemberErrorCode.SOCIAL_UNLINK_FAILED));

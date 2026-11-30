@@ -72,8 +72,7 @@ public class AddressService {
   @Transactional
   public AddressResult changeDefault(Long memberId, Long addressId) {
     lockMember(memberId);
-    Address target = addressRepository.findByIdAndMemberId(addressId, memberId)
-        .orElseThrow(() -> new BusinessException(MemberErrorCode.ADDRESS_NOT_FOUND)); // 남의 배송지도 404
+    Address target = findOwnedAddress(memberId, addressId);
 
     if (target.isDefault()) {
       return AddressResult.from(target); // 바뀐 게 없으므로 발행하지 않음
@@ -90,8 +89,7 @@ public class AddressService {
   @Transactional
   public AddressResult updateAddress(Long memberId, Long addressId, AddressUpdateCommand command) {
     lockMember(memberId);
-    Address target = addressRepository.findByIdAndMemberId(addressId, memberId)
-        .orElseThrow(() -> new BusinessException(MemberErrorCode.ADDRESS_NOT_FOUND)); // 남의 배송지도 404
+    Address target = findOwnedAddress(memberId, addressId);
 
     // 주소가 실제로 바뀌는데 상세 주소가 없으면 옛 상세 주소가 새 주소에 남으므로 거절 (비우려면 "")
     if (target.changesLocation(command.zipcode(), command.address1()) && command.address2() == null) {
@@ -111,8 +109,7 @@ public class AddressService {
   @Transactional
   public void deleteAddress(Long memberId, Long addressId) {
     lockMember(memberId);
-    Address target = addressRepository.findByIdAndMemberId(addressId, memberId)
-        .orElseThrow(() -> new BusinessException(MemberErrorCode.ADDRESS_NOT_FOUND)); // 남의 배송지도 404
+    Address target = findOwnedAddress(memberId, addressId);
 
     if (target.isDefault()) {
       throw new BusinessException(MemberErrorCode.DEFAULT_ADDRESS_NOT_DELETABLE);
@@ -129,6 +126,12 @@ public class AddressService {
     if (sellerRepository.existsById(memberId)) {
       outboxPublisher.publish(sellerAddressEventFactory.create(memberId));
     }
+  }
+
+  // 회원 본인의 배송지만 꺼낸다. 없는 배송지와 남의 배송지는 같은 404 (남의 배송지가 있는지 알리지 않음)
+  private Address findOwnedAddress(Long memberId, Long addressId) {
+    return addressRepository.findByIdAndMemberId(addressId, memberId)
+        .orElseThrow(() -> new BusinessException(MemberErrorCode.ADDRESS_NOT_FOUND));
   }
 
   // 배송지를 바꾸는 경로는 회원 행을 먼저 잠근다 (순서를 통일해 교착 위험을 줄임).

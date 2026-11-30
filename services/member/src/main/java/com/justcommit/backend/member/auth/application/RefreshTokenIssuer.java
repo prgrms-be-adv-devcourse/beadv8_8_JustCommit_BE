@@ -28,7 +28,6 @@ public class RefreshTokenIssuer {
     return refreshToken;
   }
 
-  // 랜덤 문자열
   private String newRefreshToken() {
     byte[] bytes = new byte[REFRESH_TOKEN_BYTES];
     SECURE_RANDOM.nextBytes(bytes);

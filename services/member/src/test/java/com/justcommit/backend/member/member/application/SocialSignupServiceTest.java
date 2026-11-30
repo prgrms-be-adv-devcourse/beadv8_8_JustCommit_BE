@@ -7,6 +7,7 @@ import com.justcommit.backend.member.auth.infrastructure.jwt.JwtProvider;
 import com.justcommit.backend.member.auth.infrastructure.jwt.SignupClaims;
 import com.justcommit.backend.common.security.TokenException;
 import com.justcommit.backend.member.auth.application.LoginResult;
+import com.justcommit.backend.member.auth.application.LoginTokenIssuer;
 import com.justcommit.backend.member.auth.application.RefreshTokenIssuer;
 import com.justcommit.backend.member.address.domain.Address;
 import com.justcommit.backend.member.domain.Member;
@@ -22,7 +23,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import com.justcommit.backend.member.withdrawal.application.RejoinRestriction;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -71,12 +71,14 @@ class SocialSignupServiceTest {
   @Mock
   private RejoinRestriction rejoinRestriction;
 
-  @InjectMocks
   private SocialSignupService socialSignupService;
 
   @BeforeEach
   void setUp() {
-    ReflectionTestUtils.setField(socialSignupService, "accessTokenExpiration", Duration.ofMinutes(30));
+    // 토큰 발급은 실제 LoginTokenIssuer에 위 mock(JwtProvider · RefreshTokenIssuer)을 넣어 같이 확인
+    LoginTokenIssuer loginTokenIssuer = new LoginTokenIssuer(jwtProvider, refreshTokenIssuer, Duration.ofMinutes(30));
+    socialSignupService = new SocialSignupService(memberRepository, addressRepository, accountCipher, memberHmac,
+        rejoinRestriction, jwtProvider, loginTokenIssuer, outboxPublisher, databaseClock);
   }
 
   // 테스트용 추가정보

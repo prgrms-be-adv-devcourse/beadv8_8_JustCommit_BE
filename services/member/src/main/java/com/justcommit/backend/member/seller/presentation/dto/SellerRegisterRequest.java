@@ -7,6 +7,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import static com.justcommit.backend.member.presentation.RequestValues.blankToNull;
+
 public record SellerRegisterRequest(
         @Size(max = MemberValidation.SELLER_INTRO_MAX_LENGTH, message = "소개글은 500자 이하여야 합니다.")
         String intro,
@@ -25,10 +27,5 @@ public record SellerRegisterRequest(
   // 동의 여부는 검증을 통과하면 항상 true라 버전만 넘김
   public SellerRegisterCommand toCommand(Long memberId) {
     return new SellerRegisterCommand(memberId, blankToNull(intro), reviewConsentVersion);
-  }
-
-  // 소개글은 선택값(빈 문자열·공백 입력 -> NULL)
-  private static String blankToNull(String value) {
-    return (value == null || value.isBlank()) ? null : value;
   }
 }

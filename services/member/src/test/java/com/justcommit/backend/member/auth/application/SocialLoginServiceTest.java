@@ -16,7 +16,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -62,14 +61,16 @@ class SocialLoginServiceTest {
   @Mock
   private RejoinRestriction rejoinRestriction;
 
-  @InjectMocks
   private SocialLoginService socialLoginService;
 
   private static final Instant NOW = Instant.parse("2026-11-14T01:00:00Z");
 
   @BeforeEach
   void setUp() {
-    ReflectionTestUtils.setField(socialLoginService, "accessTokenExpiration", Duration.ofMinutes(30));
+    // 토큰 발급은 실제 LoginTokenIssuer에 위 mock(JwtProvider · RefreshTokenIssuer)을 넣어 같이 확인
+    LoginTokenIssuer loginTokenIssuer = new LoginTokenIssuer(jwtProvider, refreshTokenIssuer, Duration.ofMinutes(30));
+    socialLoginService = new SocialLoginService(memberRepository, memberLocker, jwtProvider, loginTokenIssuer,
+        accessIssueTimeGuard, unlinkReceiptRepository, rejoinRestriction);
     ReflectionTestUtils.setField(socialLoginService, "signupTokenExpiration", Duration.ofMinutes(10));
     // 가드는 넘겨받은 로그인 처리를 그대로 한 번 실행 (트랜잭션 · 대기는 AccessIssueTimeGuardIntegrationTest에서 확인)
     given(accessIssueTimeGuard.runWithRetry(any()))

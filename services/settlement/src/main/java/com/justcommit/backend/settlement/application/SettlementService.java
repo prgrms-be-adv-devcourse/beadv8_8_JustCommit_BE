@@ -31,10 +31,12 @@ public class SettlementService {
         return settlementRepository.findBySellerOrderId(sellerOrderId).map(Settlement::getCompletedAt);
     }
 
-    // sellerBurdenAmount: 판매자 부담금. 없으면 호출하는 쪽이 0으로 넘긴다
+    // sellerBurdenAmount: 판매자 부담금. 없으면 호출하는 쪽이 0으로 넘긴다.
+    // sellerOrderClosedAt: 판매자 주문 종료 시각(이벤트 값 그대로, 없으면 null). 이미 있는 정산에는 채우지 않는다
     @Transactional
     public SettlementResult settle(Long sellerOrderId, Long sellerId, BigDecimal saleAmount, BigDecimal shippingFee,
-                                   BigDecimal sellerBurdenAmount, String itemSummary) {
+                                   BigDecimal sellerBurdenAmount, String itemSummary,
+                                   LocalDateTime sellerOrderClosedAt) {
         validateRequest(sellerOrderId, sellerId);
 
         // 이미 있는 판매자 주문이면 비어 있는 배송비만 채우고 기존 결과 반환. 부담금 · 상태 · 지급 시도 칸은 건드리지 않는다
@@ -53,7 +55,8 @@ public class SettlementService {
                         shippingFee,
                         sellerBurdenAmount,
                         now(),
-                        itemSummary
+                        itemSummary,
+                        sellerOrderClosedAt
                 )
         );
 
@@ -63,7 +66,7 @@ public class SettlementService {
     // 전부 반품 (#432): 판매액 0, 정산금 = -판매자 부담금인 정산을 PENDING으로 저장만 한다
     @Transactional
     public SettlementResult settleReturned(Long sellerOrderId, Long sellerId, BigDecimal sellerBurdenAmount,
-                                           String itemSummary) {
+                                           String itemSummary, LocalDateTime sellerOrderClosedAt) {
         validateRequest(sellerOrderId, sellerId);
 
         // 이미 있는 판매자 주문이면 아무것도 바꾸지 않고 기존 결과 반환 (구매 확정 정산이 먼저 있는 경우도 같음)
@@ -78,7 +81,8 @@ public class SettlementService {
         }
 
         Settlement settlement = settlementRepository.save(
-                Settlement.createReturnedSettlement(sellerOrderId, sellerId, sellerBurdenAmount, now(), itemSummary)
+                Settlement.createReturnedSettlement(sellerOrderId, sellerId, sellerBurdenAmount, now(), itemSummary,
+                        sellerOrderClosedAt)
         );
 
         return toResult(settlement);

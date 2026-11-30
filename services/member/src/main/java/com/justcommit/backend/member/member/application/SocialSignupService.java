@@ -6,27 +6,28 @@ import com.justcommit.backend.common.security.TokenException;
 import com.justcommit.backend.member.address.domain.Address;
 import com.justcommit.backend.member.address.infrastructure.AddressRepository;
 import com.justcommit.backend.member.auth.application.LoginResult;
-import com.justcommit.backend.member.auth.application.RefreshTokenIssuer;
+import com.justcommit.backend.member.auth.application.LoginTokenIssuer;
 import com.justcommit.backend.member.auth.infrastructure.jwt.JwtProvider;
 import com.justcommit.backend.member.auth.infrastructure.jwt.SignupClaims;
 import com.justcommit.backend.member.domain.Member;
+import com.justcommit.backend.member.domain.MemberEmail;
 import com.justcommit.backend.member.domain.Provider;
 import com.justcommit.backend.member.domain.exception.MemberErrorCode;
 import com.justcommit.backend.member.event.MemberCreated;
 import com.justcommit.backend.member.infrastructure.crypto.AccountCipher;
 import com.justcommit.backend.member.infrastructure.crypto.MemberHmac;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
+import com.justcommit.backend.member.infrastructure.repository.MemberUniqueConstraints;
 import com.justcommit.backend.member.infrastructure.time.DatabaseClock;
 import com.justcommit.backend.member.withdrawal.application.RejoinRestriction;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
+
+import static com.justcommit.backend.member.infrastructure.repository.MemberUniqueConstraints.isViolated;
 
 // 소셜 회원가입: 가입 토큰 검증 → 중복 검사 → 회원·기본 배송지 저장 → 바로 로그인(토큰 발급)
 @Service
@@ -39,19 +40,16 @@ public class SocialSignupService {
   private final MemberHmac memberHmac;
   private final RejoinRestriction rejoinRestriction;
   private final JwtProvider jwtProvider;
-  private final RefreshTokenIssuer refreshTokenIssuer;
+  private final LoginTokenIssuer loginTokenIssuer;
   private final OutboxPublisher outboxPublisher;
   private final DatabaseClock databaseClock;
-
-  @Value("${jwt.access-token-expiration}")
-  private Duration accessTokenExpiration;
 
   @Transactional
   public LoginResult signup(String signupToken, SocialSignupCommand command) {
     // 가입 토큰, 이메일·회원번호는 여기서만 꺼냄
     SignupClaims claims = parseSignupToken(signupToken);
     Provider provider = toProvider(claims.provider());
-    String email = normalizeEmail(claims.email());
+    String email = MemberEmail.normalize(claims.email());
 
     if (memberRepository.findByProviderAndProviderId(provider, claims.providerId()).isPresent()) {
       throw new BusinessException(MemberErrorCode.DUPLICATE_SOCIAL_ACCOUNT);
@@ -142,47 +140,28 @@ public class SocialSignupService {
     }
   }
 
-  // 어떤 값이 겹쳤는지 구분
   private MemberErrorCode toDuplicateErrorCode(DataIntegrityViolationException e) {
-    String message = String.valueOf(e.getMostSpecificCause().getMessage());
-    if (message.contains("uk_member_provider")) {
+    if (isViolated(e, MemberUniqueConstraints.PROVIDER)) {
       return MemberErrorCode.DUPLICATE_SOCIAL_ACCOUNT;
     }
-    if (message.contains("uk_member_email")) {
+    if (isViolated(e, MemberUniqueConstraints.EMAIL)) {
       return MemberErrorCode.SOCIAL_EMAIL_CONFLICT;
     }
-    if (message.contains("uk_member_nickname")) {
+    if (isViolated(e, MemberUniqueConstraints.NICKNAME)) {
       return MemberErrorCode.DUPLICATE_NICKNAME;
     }
-    if (message.contains("uk_member_phone")) {
+    if (isViolated(e, MemberUniqueConstraints.PHONE)) {
       return MemberErrorCode.DUPLICATE_PHONE;
     }
-    if (message.contains("uk_member_account_hash")) {
+    if (isViolated(e, MemberUniqueConstraints.ACCOUNT_HASH)) {
       return MemberErrorCode.DUPLICATE_ACCOUNT;
     }
     throw e;  // 예상하지 못한 제약 위반은 그대로 던짐 (500 + 로그)
   }
 
-  // Access·Refresh 발급
   private LoginResult issueTokens(Member member) {
     // 새 회원 저장 후 같은 가입 트랜잭션에서 DB 시각을 읽어 Access 발급 시각으로 (#409)
     Instant issuedAt = databaseClock.now();
-    String role = member.getRole().name();
-    String accessToken = jwtProvider.createAccessToken(member.getId(), role, issuedAt);
-    String refreshToken = refreshTokenIssuer.issue(member.getId(), member.getTokenVersion());
-
-    return new LoginResult(
-            member.getId(),
-            accessToken,
-            accessTokenExpiration.toSeconds(),
-            member.getNickname(),
-            role,
-            refreshToken,
-            RefreshTokenIssuer.REFRESH_TOKEN_TTL
-    );
-  }
-
-  private String normalizeEmail(String email) {
-    return email.trim().toLowerCase(Locale.ROOT);
+    return loginTokenIssuer.issue(member, issuedAt);
   }
 }

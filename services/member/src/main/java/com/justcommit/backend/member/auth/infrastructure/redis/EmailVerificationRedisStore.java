@@ -13,15 +13,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 이메일 인증 Redis 키 관리 (키 규칙 도메인:용도:식별자)
- * - 목적별 (#412): 인증번호 · 틀린 횟수 · 인증 완료. 다른 목적으로 받은 인증을 쓰지 못하게 목적을 키에 넣는다
- * - 재발송 제한(60초)은 이메일 단위로 모든 용도가 공유하고, 하루 발송 횟수는 용도(EmailSendQuota)별로 따로 센다
- *   (한 용도의 요청이 다른 용도의 하루 한도를 소진하지 않게)
- * - 판단과 변경이 함께 필요한 곳(발송 자리 확보 · 되돌리기 · 인증번호 확인)은 Lua 한 번으로 처리해,
- *   동시 요청에도 하루 한도를 넘지 않고 같은 인증번호가 두 번 승인되지 않게 한다
- * - 발송 요청마다 식별자를 만들어 재발송 제한 · 인증번호 값과 하루 발송 Set에 남긴다.
- *   인증번호는 재발송 제한의 주인(자리를 잡은 요청)만 저장하고, 메일 발송이 늦게 실패해도 그 사이 다른 요청이 만든
- *   인증번호 · 재발송 제한 · 새 하루 구간의 횟수는 건드리지 않고 자기 것만 되돌린다
+ * 이메일 인증 Redis 키 관리
+ * - 목적별 키 (#412): 다른 목적으로 받은 인증을 쓰지 못하게 목적을 키에 넣는다
+ * - 재발송 제한(60초)은 이메일 단위로 공유하고, 하루 발송 횟수는 용도(EmailSendQuota)별로 센다
+ * - 판단과 변경이 함께 필요한 곳은 Lua 한 번으로 처리해, 동시 요청에도 한도를 넘지 않고 같은 번호가 두 번 승인되지 않게 한다
+ * - 발송 요청마다 식별자를 남겨, 메일이 늦게 실패해도 자기 요청이 만든 것만 되돌린다
  */
 @Component
 @RequiredArgsConstructor
@@ -204,7 +200,7 @@ public class EmailVerificationRedisStore {
     };
   }
 
-  // ===== 인증 완료 (목적별, 가입은 SIGNUP만 확인 · 삭제) =====
+  // ===== 인증 완료 (목적별, 가입은 SIGNUP만 확인. 삭제하지 않고 TTL로 사라짐) =====
 
   public void saveVerified(EmailPurpose purpose, String email, Duration ttl) {
     redisTemplate.opsForValue().set(key(VERIFIED_KEY, purpose, email), "true", ttl);
@@ -212,10 +208,6 @@ public class EmailVerificationRedisStore {
 
   public boolean isVerified(EmailPurpose purpose, String email) {
     return Boolean.TRUE.equals(redisTemplate.hasKey(key(VERIFIED_KEY, purpose, email)));
-  }
-
-  public void deleteVerified(EmailPurpose purpose, String email) {
-    redisTemplate.delete(key(VERIFIED_KEY, purpose, email));
   }
 
   // 남은 밀리초를 초로 올림, 최소 1초 (만료 시각이 없거나 막 사라진 경우도 1초)

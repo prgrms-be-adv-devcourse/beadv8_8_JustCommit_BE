@@ -12,6 +12,7 @@ import com.justcommit.backend.member.infrastructure.crypto.AccountCipher;
 import com.justcommit.backend.member.infrastructure.crypto.MemberHmac;
 import com.justcommit.backend.member.infrastructure.lock.MemberLocker;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
+import com.justcommit.backend.member.infrastructure.repository.MemberUniqueConstraints;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -22,15 +23,10 @@ import java.time.Duration;
 import java.util.Base64;
 
 /**
- * 계좌 변경 (#413). 로그인한 회원이 이메일 재인증으로 일회용 계좌 변경 토큰을 받아 환급 계좌를 바꾼다
- * - 인증번호는 회원 정보의 이메일로 보내고, 발송 당시 회원 id · 인증 버전을 번호에 묶는다
- * - 인증번호가 맞으면 묶어 둔 회원 id · 인증 버전을 지금 회원과 비교한다.
- *   다르거나(인증번호를 받은 뒤 비밀번호 변경 등) 활동 중이 아니면 토큰을 발급하지 않는다
- * - 토큰: 32바이트 난수(Base64url). Redis에 해시로, 발송 당시 회원 id · 인증 버전과 함께 10분 저장
- * - 계좌 변경: 토큰 확인(지우지 않음) → 회원 행 잠금 · 인증 버전 확인 → 다른 회원과 같은 계좌인지 사전 조회
- *   → 토큰 꺼내기(GETDEL) → 저장. 형식 오류 · 토큰 오류 · 잠금 대기 초과 · 중복 사전 조회까지는 토큰이 남고,
- *   꺼낸 뒤의 실패(동시 중복의 DB UNIQUE 위반 · 저장 실패)는 토큰이 소모된다 (이메일 인증부터 다시)
- * - 외부 계좌 인증은 하지 않는다 (계좌 실존 · 예금주 일치 · 소유 여부는 확인하지 않음). MemberUpdated 발행 없음
+ * 계좌 변경 (#413). 로그인한 회원이 이메일 재인증으로 일회용 계좌 변경 토큰(10분)을 받아 환급 계좌를 바꾼다.
+ * 인증번호에 발송 당시 인증 버전을 묶어, 그 사이 비밀번호가 바뀌었으면 토큰을 발급하지 않는다.
+ * 토큰은 사전 확인이 끝난 뒤 꺼내므로, 그 전 실패(형식 · 잠금 대기 · 중복 계좌)는 토큰이 남고 꺼낸 뒤 실패는 소모된다.
+ * 외부 계좌 인증(실존 · 예금주 일치)은 하지 않는다
  */
 @Service
 @RequiredArgsConstructor
@@ -117,8 +113,7 @@ public class AccountChangeService {
 
   // 계좌 제약만 409로 바꾸고, 예상하지 못한 제약 위반은 그대로 던짐 (500 + 로그)
   private static MemberErrorCode toDuplicateErrorCode(DataIntegrityViolationException e) {
-    String message = String.valueOf(e.getMostSpecificCause().getMessage());
-    if (message.contains("uk_member_account_hash")) {
+    if (MemberUniqueConstraints.isViolated(e, MemberUniqueConstraints.ACCOUNT_HASH)) {
       return MemberErrorCode.DUPLICATE_ACCOUNT;
     }
     throw e;

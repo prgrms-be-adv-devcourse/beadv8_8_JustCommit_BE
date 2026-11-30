@@ -10,6 +10,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -21,18 +22,21 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 class PurchaseConfirmedEventListenerTest {
 
+    // payload의 confirmedAt, returnedAt (판매자 주문 종료 시각)
+    private static final LocalDateTime CLOSED_AT = LocalDateTime.of(2026, 11, 12, 10, 0, 0, 123_456_000);
+
     private final SettlementService settlementService = mock(SettlementService.class);
     private final PurchaseConfirmedEventListener listener =
             new PurchaseConfirmedEventListener(new EventEnvelopeMapper(), settlementService);
 
     @Test
-    @DisplayName("PurchaseConfirmed 봉투를 받으면 배송비 · 판매자 부담금까지 넘겨 정산한다")
+    @DisplayName("PurchaseConfirmed 봉투를 받으면 배송비, 판매자 부담금, 종료 시각(confirmedAt)까지 넘겨 정산한다")
     void purchaseConfirmed() {
         listener.on(envelope("PurchaseConfirmed", purchaseConfirmedPayload().put("sellerBurdenAmount",
                 new BigDecimal("6000"))));
 
         verify(settlementService).settle(10L, 7L, new BigDecimal("30000"), new BigDecimal("3000"),
-                new BigDecimal("6000"), "몬스테라 외 1건");
+                new BigDecimal("6000"), "몬스테라 외 1건", CLOSED_AT);
     }
 
     @Test
@@ -41,7 +45,19 @@ class PurchaseConfirmedEventListenerTest {
         listener.on(envelope("PurchaseConfirmed", purchaseConfirmedPayload()));
 
         verify(settlementService).settle(eq(10L), eq(7L), eq(new BigDecimal("30000")), eq(new BigDecimal("3000")),
-                argThat(burden -> burden.signum() == 0), eq("몬스테라 외 1건"));
+                argThat(burden -> burden.signum() == 0), eq("몬스테라 외 1건"), eq(CLOSED_AT));
+    }
+
+    @Test
+    @DisplayName("confirmedAt이 없는 봉투도 정산하고 판매자 주문 종료 시각은 null로 넘긴다 (DLT로 보내지 않음)")
+    void purchaseConfirmedWithoutConfirmedAt() {
+        ObjectNode payload = purchaseConfirmedPayload();
+        payload.remove("confirmedAt");
+
+        listener.on(envelope("PurchaseConfirmed", payload));
+
+        verify(settlementService).settle(10L, 7L, new BigDecimal("30000"), new BigDecimal("3000"),
+                BigDecimal.ZERO, "몬스테라 외 1건", null);
     }
 
     @Test
@@ -68,11 +84,11 @@ class PurchaseConfirmedEventListenerTest {
     }
 
     @Test
-    @DisplayName("SellerOrderReturned 봉투를 받으면 부담금과 상품 요약을 넘겨 전부 반품 정산을 만든다 (모르는 칸은 무시)")
+    @DisplayName("SellerOrderReturned 봉투를 받으면 부담금, 상품 요약, 종료 시각(returnedAt)을 넘겨 전부 반품 정산을 만든다 (모르는 칸은 무시)")
     void sellerOrderReturned() {
         listener.on(envelope("SellerOrderReturned", sellerOrderReturnedPayload().put("newField", "x")));
 
-        verify(settlementService).settleReturned(10L, 7L, new BigDecimal("9000"), "몬스테라 외 1건");
+        verify(settlementService).settleReturned(10L, 7L, new BigDecimal("9000"), "몬스테라 외 1건", CLOSED_AT);
     }
 
     @Test
@@ -82,7 +98,7 @@ class PurchaseConfirmedEventListenerTest {
                 BigDecimal.ZERO)));
 
         verify(settlementService).settleReturned(eq(10L), eq(7L), argThat(burden -> burden.signum() == 0),
-                eq("몬스테라 외 1건"));
+                eq("몬스테라 외 1건"), eq(CLOSED_AT));
     }
 
     @Test
@@ -114,7 +130,7 @@ class PurchaseConfirmedEventListenerTest {
                 .put("sellerOrderId", 10L)
                 .put("sellerId", 7L)
                 .put("sellerBurdenAmount", new BigDecimal("9000"))
-                .put("returnedAt", "2026-11-12T10:00:00")
+                .put("returnedAt", "2026-11-12T10:00:00.123456")
                 .put("itemSummary", "몬스테라 외 1건");
     }
 
@@ -124,7 +140,7 @@ class PurchaseConfirmedEventListenerTest {
                 .put("sellerId", 7L)
                 .put("saleAmount", new BigDecimal("30000"))
                 .put("shippingFee", new BigDecimal("3000"))
-                .put("confirmedAt", "2026-11-12T10:00:00")
+                .put("confirmedAt", "2026-11-12T10:00:00.123456")
                 .put("itemSummary", "몬스테라 외 1건");
     }
 

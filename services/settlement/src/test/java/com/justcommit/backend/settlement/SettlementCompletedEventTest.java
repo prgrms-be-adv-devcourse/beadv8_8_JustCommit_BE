@@ -63,7 +63,7 @@ class SettlementCompletedEventTest {
 
     private static Settlement settlement(String saleAmount, String sellerBurdenAmount) {
         Settlement settlement = Settlement.createSettlement(1L, SELLER_ID, new BigDecimal(saleAmount),
-                new BigDecimal("3000"), new BigDecimal(sellerBurdenAmount), REQUESTED_AT, "몬스테라 외 1건");
+                new BigDecimal("3000"), new BigDecimal(sellerBurdenAmount), REQUESTED_AT, "몬스테라 외 1건", null);
         ReflectionTestUtils.setField(settlement, "id", SETTLEMENT_ID);
         return settlement;
     }

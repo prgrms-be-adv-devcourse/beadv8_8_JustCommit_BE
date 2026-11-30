@@ -1,7 +1,7 @@
 # 용어집 (유비쿼터스 언어)
 
 > 언제 읽나: 같은 대상을 부르는 표준 이름을 찾을 때, 별칭(다른 이름 · 일상어 · 영문)으로 검색할 때, 코드 이름과 문서 이름을 맞출 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: 노션 「유비쿼터스 언어 정리」, 전체
+> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: 노션 「유비쿼터스 언어 정리」, 전체
 
 문서 · 코드 · PR · 회의에서는 「표준 용어」만 씁니다. 「별칭」은 검색용이며 본문에 쓰지 않습니다. 시간 · 금액 · 횟수 같은 값은 여기 적지 않고 「원본」 문서를 봅니다.
 
@@ -73,6 +73,9 @@
 | 정산 원장 | `SETTLEMENT`, `SETTLEMENT_FEE`, `SETTLEMENT_COLLECTION`, `SELLER_BURDEN` (`ref_id` = settlementId) | 정산 거래 내역 | payment가 정산 하나를 지급할 때 쓰는 지갑 거래 행 묶음 | [구매 확정 → 정산](flows/confirm-settlement.md#정산-대사) |
 | 정산 대사 | `SettlementReconciliation` | 대사, 정합성 검사, reconciliation | settlement의 정산과 payment의 정산 원장을 매일 비교해 어긋난 곳을 기록하는 것. 데이터는 고치지 않음 | [구매 확정 → 정산](flows/confirm-settlement.md#정산-대사) |
 | 대사 불일치 | `settlement_reconciliation_mismatch` (`MismatchType`) | 불일치, mismatch | 정산 대사가 찾은 어긋남 한 건. 운영자가 `resolved_at`을 채우기 전까지 미해결로 알림 | [구매 확정 → 정산](flows/confirm-settlement.md#정산-대사) |
+| 판매자 주문 대사 | `SellerOrderReconciliation` | Market ↔ Settlement 대사, 정산 누락 점검 | market의 종료된 판매자 주문과 settlement의 정산을 sellerOrderId로 매일 비교해 어긋난 곳을 기록하는 것. 정산을 만들거나 돈을 움직이지 않음 | [구매 확정 → 정산](flows/confirm-settlement.md#판매자-주문-대사) |
+| 판매자 주문 대사 불일치 | `seller_order_reconciliation_mismatch` (`SellerOrderMismatchType`) | 정산 누락, 고아 정산 | 판매자 주문 대사가 찾은 어긋남 한 건 (`MISSING_SETTLEMENT`, `SETTLEMENT_MISMATCH`, `ORPHAN_SETTLEMENT`). 운영자가 `resolved_at`을 채우기 전까지 미해결로 알림 | [구매 확정 → 정산](flows/confirm-settlement.md#판매자-주문-대사) |
+| 판매자 주문 종료 시각 | `seller_order.confirmed_at`, `settlement.seller_order_closed_at` | 종료 시각, confirmedAt, closedAt | 판매자 주문 종료 판정이 정산 이벤트를 발행한 시각. market은 종료 기록으로, settlement는 정산 이벤트로 받은 같은 값을 저장 | [구매 확정 → 정산](flows/confirm-settlement.md#판매자-주문-대사) |
 | 결과 불명 | `InternalApiResultUnknownException` | 타임아웃, 알 수 없음 | 응답이 없어 상대가 처리했는지 모르는 상태. 바로 되돌리지 않고 같은 멱등 키로 확인 | [장애 처리](conventions/resilience.md#결과-불명-처리) |
 | 확인 필요 | `REVIEW_REQUIRED` | 수동 처리, 사람 확인 (돈 · 주문) | 자동 복구를 포기하고 사람이 확인해야 하는 상태. 주문(결제 결과 불명), 주문상품(환불 거절, 환불 결과 불명), 배송(택배사가 예약을 거절, 화면에는 `READY`로 보임) | [스케줄러](reference/schedulers.md), [배송 확인 필요 처리](infra/shipment-review-runbook.md) |
 
