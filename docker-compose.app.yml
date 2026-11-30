@@ -115,7 +115,6 @@ services:
     environment:
       <<: *tracing-env
       PAYMENT_SERVICE_URL: http://payment:8080
-      MARKET_SERVICE_URL: http://10.0.7.76:30083 # K3s market (NodePort), 판매자 주문 대사
     ports:
       - "10.0.7.76:8085:8080"
     mem_limit: 512m
