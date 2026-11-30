@@ -14,7 +14,6 @@ public record AddressResult(
         boolean isDefault
 ) {
 
-  // 엔티티 → 결과 변환
   public static AddressResult from(Address address) {
     return new AddressResult(
             address.getId(),

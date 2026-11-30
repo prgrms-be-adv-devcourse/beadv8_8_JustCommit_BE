@@ -140,7 +140,6 @@ public class SocialSignupService {
     }
   }
 
-  // 어떤 값이 겹쳤는지 구분
   private MemberErrorCode toDuplicateErrorCode(DataIntegrityViolationException e) {
     if (isViolated(e, MemberUniqueConstraints.PROVIDER)) {
       return MemberErrorCode.DUPLICATE_SOCIAL_ACCOUNT;
@@ -160,7 +159,6 @@ public class SocialSignupService {
     throw e;  // 예상하지 못한 제약 위반은 그대로 던짐 (500 + 로그)
   }
 
-  // Access·Refresh 발급
   private LoginResult issueTokens(Member member) {
     // 새 회원 저장 후 같은 가입 트랜잭션에서 DB 시각을 읽어 Access 발급 시각으로 (#409)
     Instant issuedAt = databaseClock.now();

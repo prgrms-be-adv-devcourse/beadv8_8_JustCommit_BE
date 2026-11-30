@@ -41,7 +41,6 @@ public class CommonSecurityAutoConfiguration {
   // 인증은 JWT로만 한다. 이 빈이 없으면 Boot가 아이디 user + 무작위 비밀번호인 기본 사용자를 만들고
   // 로그에 비밀번호를 남김("Using generated security password") → 사용자 정보를 주지 않고 항상 거부한다.
   // 서비스가 UserDetailsService를 직접 등록하면 이 빈은 만들어지지 않는다.
-  // TODO: Spring Security의 아이디 · 비밀번호 인증(AuthenticationManager 등)을 도입하면 이 빈의 역할을 다시 검토
   @Bean
   @ConditionalOnMissingBean(UserDetailsService.class)
   UserDetailsService rejectingUserDetailsService() {

@@ -66,12 +66,10 @@ public class Address extends BaseTimeEntity {
     return address;
   }
 
-  // 기본 배송지로 지정
   public void markDefault() {
     this.isDefault = true;
   }
 
-  // 기본 배송지 해제
   public void unmarkDefault() {
     this.isDefault = false;
   }

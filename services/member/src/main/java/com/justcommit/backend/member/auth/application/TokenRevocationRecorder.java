@@ -17,14 +17,9 @@ import java.time.LocalDateTime;
 import java.util.function.ToIntFunction;
 
 /**
- * 폐기 작업 하나를 Redis(auth:revoked-member)에 기록하고 상태를 갱신한다 (#409).
- * 폐기 직후(TokenRevocationService)와 재처리 스케줄러가 같이 쓴다. 트랜잭션 밖에서 호출한다.
- * - TTL = 보관 기한 - DB 현재 시각. 0 이하면 기록하지 않고 EXPIRED
- * - Redis 기록은 RevokedMemberRedisStore의 Lua (폐기 시각이 뒤로 밀리지 않음)라 여러 번 실행해도 안전하다
- * - DB 시각 조회 · Redis 기록 중 어느 쪽이 실패해도 false(→ PENDING). 예외를 밖으로 내보내지 않는다:
- *   호출 시점에는 변경이 이미 커밋돼 있으므로, 기록을 확인하지 못한 것과 변경 실패를 구분해야 한다
- * - 상태 갱신은 별도 트랜잭션의 조건부 UPDATE (PENDING일 때만, 실패 기록은 임대가 그대로일 때만).
- *   실패해도 Redis 기록 결과는 그대로 돌려준다 (PENDING으로 남으면 재처리가 같은 Lua로 다시 기록할 뿐이다)
+ * 폐기 작업 하나를 Redis(auth:revoked-member)에 기록하고 상태를 갱신한다 (#409). 폐기 직후와 재처리 스케줄러가 같이 쓴다.
+ * Redis 기록은 같은 Lua라 여러 번 실행해도 안전하다. 실패해도 예외를 내보내지 않고 false(PENDING 유지)를 돌려준다:
+ * 호출 시점에는 변경이 이미 커밋돼 있어, 기록 확인 실패를 변경 실패와 구분해야 한다
  */
 @Slf4j
 @Component

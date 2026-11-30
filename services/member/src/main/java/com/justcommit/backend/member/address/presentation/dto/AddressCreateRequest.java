@@ -8,7 +8,6 @@ import jakarta.validation.constraints.Size;
 import static com.justcommit.backend.member.presentation.validation.MemberValidation.*;
 import static com.justcommit.backend.member.presentation.RequestValues.blankToNull;
 
-// 배송지 등록
 public record AddressCreateRequest(
         @NotBlank(message = "받는 사람 이름을 입력해주세요.")
         @Size(max = RECIPIENT_NAME_MAX_LENGTH, message = "받는 사람 이름은 20자 이하여야 합니다.")

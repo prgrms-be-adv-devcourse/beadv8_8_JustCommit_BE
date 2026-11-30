@@ -42,7 +42,7 @@ public class MemberHmac {
     return hmac("account:" + bankCode + ":" + accountNo, "계좌");
   }
 
-  // 탈퇴 기록 · 재가입 제한용 이메일 HMAC (#407). 가입 · 로그인과 같은 규칙(앞뒤 공백 제거 + 소문자)으로 여기서 정규화한다
+  // 탈퇴 기록 · 재가입 제한용 이메일 HMAC (#407). 가입 · 로그인과 같은 MemberEmail.normalize로 여기서 정규화한다
   // 이미 정규화된 값을 넣어도 결과가 같아, 탈퇴(저장)와 가입(조회)이 같은 값을 만든다
   public String emailHash(String email) {
     return hmac("email:" + MemberEmail.normalize(email), "이메일");

@@ -56,7 +56,6 @@ class LoginServiceTest {
   private static final Long MEMBER_ID = 1L;
   private static final Instant NOW = Instant.parse("2026-11-14T01:00:00Z");
 
-  // @Value 필드는 Spring없이 채워지지 않아서 직접 주입
   @BeforeEach
   void setUp() {
     // 토큰 발급은 실제 LoginTokenIssuer에 위 mock(JwtProvider · RefreshTokenIssuer)을 넣어 같이 확인

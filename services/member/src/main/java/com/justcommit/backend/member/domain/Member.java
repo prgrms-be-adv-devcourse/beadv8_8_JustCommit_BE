@@ -112,7 +112,6 @@ public class Member extends BaseTimeEntity  {
                 return member;
         }
 
-        // 판매자 등록 시 권한 변경
         public void promoteToSeller() {
                 if (this.role == Role.MEMBER) {
                         this.role = Role.SELLER;

@@ -19,10 +19,8 @@ import java.time.Duration;
 import java.util.Base64;
 
 /**
- * 탈퇴 재확인 - 카카오 회원 (#407). 계좌 변경(AccountChangeService)과 같은 흐름으로 이메일 재인증 → 일회용 탈퇴 토큰
- * - 로컬 회원은 최종 탈퇴 요청에서 현재 비밀번호로 재확인하므로 이 경로를 쓰지 않는다 (400)
- * - 토큰: 32바이트 난수(Base64url). Redis에 해시로, 발송 당시 회원 id · 인증 버전과 함께 10분 저장
- * - 토큰의 실제 사용(확인 · 꺼내기)은 최종 탈퇴 요청에서 한다
+ * 탈퇴 재확인 - 카카오 회원 (#407). 계좌 변경(AccountChangeService)과 같은 흐름으로 이메일 재인증 → 일회용 탈퇴 토큰(10분).
+ * 로컬 회원은 최종 탈퇴 요청에서 현재 비밀번호로 재확인하므로 이 경로를 쓰지 않는다 (400)
  */
 @Service
 @RequiredArgsConstructor

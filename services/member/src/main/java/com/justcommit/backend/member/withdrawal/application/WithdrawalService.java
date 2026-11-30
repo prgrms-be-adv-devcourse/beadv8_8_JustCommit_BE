@@ -39,11 +39,8 @@ import java.util.function.Consumer;
 
 /**
  * 직접 탈퇴 (#407). 흐름: docs/flows/signup-and-replica.md 「직접 탈퇴」, 결정: ADR 0028
- * - 트랜잭션을 열지 않는다. 외부 호출(3곳 확인 · 카카오 연결 해제) 동안 회원 잠금 · DB 트랜잭션을 잡지 않고,
- *   마지막 변경만 TokenRevocationService.revoke()의 회원 잠금 · 트랜잭션에서 한다 (revoke는 활성 트랜잭션 밖에서만 동작)
- * - 순서: 회원 확인 → 재확인 → 탈퇴 가능 여부 확인 → (카카오) 토큰 꺼내기 · 연결 해제 → 최종 처리
- * - 결과: 커밋됐으면 성공 (Redis 폐기 기록 확인 여부는 revocationCompleted로 따로 전달),
- *   커밋 결과 불명만 503 RESULT_UNKNOWN. 그 밖의 예외는 원래 오류 그대로 (최종 처리 중 예외면 전부 롤백)
+ * 트랜잭션을 열지 않는다: 외부 호출(3곳 확인 · 카카오 연결 해제) 동안 회원 잠금을 잡지 않고, 마지막 변경만 revoke()의 잠금 · 트랜잭션에서 한다.
+ * 커밋 결과를 알 수 없을 때만 503 RESULT_UNKNOWN, 그 밖의 예외는 원래 오류 그대로 (최종 처리 중 예외면 전부 롤백)
  */
 @Slf4j
 @Service

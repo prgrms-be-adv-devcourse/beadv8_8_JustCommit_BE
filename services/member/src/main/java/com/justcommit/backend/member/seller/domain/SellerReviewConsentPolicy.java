@@ -2,7 +2,8 @@ package com.justcommit.backend.member.seller.domain;
 
 // 판매자 등록 때 받는 상품 검수(외부 AI 이용 · 국외 이전) 동의의 현재 버전과 문구
 // 문구를 바꾸면 VERSION을 올리고, 이전 문구는 같은 PR에서 docs/policies/seller-review-consent/{version}.md로 옮긴다
-// TODO: 운영 전 + 국외 이전 고지 요건 확인 후 v1 문구 확정 (그 전까지는 v1을 그대로 고쳐도 됨)
+// v1은 잠정 문구다. 국외 이전 고지 요건이 확정되기 전까지는 v1을 그대로 고쳐도 된다
+// (미정 항목: docs/open-questions.md 「외부 AI 국외 이전 법적 고지 (#418)」)
 public final class SellerReviewConsentPolicy {
 
   public static final String VERSION = "v1";
