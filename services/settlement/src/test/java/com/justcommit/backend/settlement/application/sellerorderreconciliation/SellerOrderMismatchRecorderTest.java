@@ -11,7 +11,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,25 +28,37 @@ class SellerOrderMismatchRecorderTest {
             new SellerOrderMismatchRecorder(settlementRepository, mismatchRepository);
 
     @Test
-    @DisplayName("MISSING_SETTLEMENT는 기록 직전에 다시 찾아 그사이 정산이 생긴 판매자 주문은 기록하지 않는다")
-    void skipsMissingSettledSince() {
-        DetectedSellerOrderMismatch settledSince = mismatch(1L, SellerOrderMismatchType.MISSING_SETTLEMENT);
-        DetectedSellerOrderMismatch stillMissing = mismatch(2L, SellerOrderMismatchType.MISSING_SETTLEMENT);
+    @DisplayName("MISSING_SETTLEMENT는 정산이 없을 때만 넣는 쿼리로, 다른 유형은 미해결 중복만 막는 쿼리로 저장한다")
+    void routesByType() {
+        DetectedSellerOrderMismatch missing = mismatch(1L, SellerOrderMismatchType.MISSING_SETTLEMENT);
+        DetectedSellerOrderMismatch different = mismatch(2L, SellerOrderMismatchType.SETTLEMENT_MISMATCH);
         DetectedSellerOrderMismatch orphan = mismatch(3L, SellerOrderMismatchType.ORPHAN_SETTLEMENT);
-        when(settlementRepository.findExistingSellerOrderIds(List.of(1L, 2L))).thenReturn(List.of(1L));
-        when(mismatchRepository.insertIfAbsent(any(), eq(NOW))).thenReturn(true);
+        when(mismatchRepository.insertMissingIfNoSettlement(missing, NOW)).thenReturn(true);
+        when(mismatchRepository.insertIfAbsent(any(), any())).thenReturn(true);
 
-        SellerOrderMismatchRecorder.RecordOutcome outcome =
-                recorder.record(List.of(settledSince, stillMissing, orphan), NOW);
-
-        assertThat(outcome).isEqualTo(new SellerOrderMismatchRecorder.RecordOutcome(2, 0, 1));
-        verify(mismatchRepository, never()).insertIfAbsent(settledSince, NOW);
-        verify(mismatchRepository).insertIfAbsent(stillMissing, NOW);
+        assertThat(recorder.record(List.of(missing, different, orphan), NOW))
+                .isEqualTo(new SellerOrderMismatchRecorder.RecordOutcome(3, 0, 0));
+        verify(mismatchRepository, never()).insertIfAbsent(missing, NOW);
+        verify(mismatchRepository).insertIfAbsent(different, NOW);
         verify(mismatchRepository).insertIfAbsent(orphan, NOW);
+        verifyNoInteractions(settlementRepository);
     }
 
     @Test
-    @DisplayName("같은 미해결 행이 이미 있으면 alreadyRecorded로 센다. MISSING이 없으면 다시 찾지 않는다")
+    @DisplayName("MISSING_SETTLEMENT를 넣지 못했을 때 정산이 생겼으면 recheckSkipped, 아니면 같은 미해결 행이라 alreadyRecorded")
+    void classifiesSkippedMissing() {
+        DetectedSellerOrderMismatch settledSince = mismatch(1L, SellerOrderMismatchType.MISSING_SETTLEMENT);
+        DetectedSellerOrderMismatch alreadyRecorded = mismatch(2L, SellerOrderMismatchType.MISSING_SETTLEMENT);
+        when(mismatchRepository.insertMissingIfNoSettlement(any(), any())).thenReturn(false);
+        when(settlementRepository.existsBySellerOrderId(1L)).thenReturn(true);
+        when(settlementRepository.existsBySellerOrderId(2L)).thenReturn(false);
+
+        assertThat(recorder.record(List.of(settledSince, alreadyRecorded), NOW))
+                .isEqualTo(new SellerOrderMismatchRecorder.RecordOutcome(0, 1, 1));
+    }
+
+    @Test
+    @DisplayName("MISSING이 아닌 유형이 이미 기록돼 있으면 정산을 다시 읽지 않고 alreadyRecorded")
     void countsAlreadyRecorded() {
         DetectedSellerOrderMismatch mismatch = mismatch(1L, SellerOrderMismatchType.SETTLEMENT_MISMATCH);
         when(mismatchRepository.insertIfAbsent(mismatch, NOW)).thenReturn(false);

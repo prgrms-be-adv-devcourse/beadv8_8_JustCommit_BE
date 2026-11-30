@@ -27,6 +27,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.math.BigDecimal;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -339,6 +340,39 @@ class SellerOrderReconciliationScenarioTest {
         assertThat(to).isCloseTo(now.minus(GRACE), within(1, ChronoUnit.MINUTES));
     }
 
+    @Test
+    @DisplayName("사이 회차가 실패해 마지막 성공 회차의 조회 상한이 2일보다 앞이면 거기부터 이어서 본다 (유예로 미룬 구간이 빠지지 않음)")
+    void continuesFromLastSucceededWindow() {
+        // 월요일 성공(상한 = 월 09:50 - 30분), 화요일 실패 뒤 수요일 회차를 흉내 낸다
+        LocalDateTime lastTo = now.minus(LOOKBACK).minusHours(1);
+        insertSucceededRun(lastTo.minus(LOOKBACK), lastTo);
+        long deferred = marketOnly(lastTo.plusMinutes(10), "PURCHASE_CONFIRMED", "30000", "3000", "0");
+        marketOnly(lastTo.minusMinutes(10), "PURCHASE_CONFIRMED", "30000", "3000", "0"); // 지난 회차가 이미 봄
+
+        assertThat(reconciliationService.reconcile()).isEqualTo(ReconciliationRunResult.SUCCEEDED);
+
+        assertThat(mismatches()).containsExactly(deferred + " MISSING_SETTLEMENT");
+        assertThat(firstRequestFrom()).isEqualTo(lastTo);
+        assertThat(lastRun()).containsEntry("window_from", Timestamp.valueOf(lastTo));
+    }
+
+    @Test
+    @DisplayName("마지막 성공 회차의 조회 상한이 2일 안이면 평소대로 [지금 - 2일, 지금 - 30분)을 보고 그 기간을 실행 이력에 남긴다")
+    void usesLookbackWhenLastSucceededIsRecent() {
+        insertSucceededRun(now.minus(LOOKBACK).minusDays(1), now.minusDays(1));
+        marketOnly(now.minus(LOOKBACK).minusMinutes(10), "PURCHASE_CONFIRMED", "30000", "3000", "0");
+
+        reconciliationService.reconcile();
+
+        assertThat(mismatches()).isEmpty();
+        LocalDateTime from = firstRequestFrom();
+        assertThat(from).isCloseTo(now.minus(LOOKBACK), within(1, ChronoUnit.MINUTES));
+        Map<String, Object> run = lastRun();
+        assertThat(((Timestamp) run.get("window_from")).toLocalDateTime()).isEqualTo(from);
+        assertThat(Duration.between(((Timestamp) run.get("window_from")).toLocalDateTime(),
+                ((Timestamp) run.get("window_to")).toLocalDateTime())).isEqualTo(LOOKBACK.minus(GRACE));
+    }
+
     // 같은 JVM의 두 스레드로 두 인스턴스를 흉내 낸다. 잠금은 DB(shedlock 행)에 잡히므로 인스턴스가 달라도 같다
     @Test
     @DisplayName("두 인스턴스가 동시에 대사를 시작해도 ShedLock으로 한 번만 돈다")
@@ -435,12 +469,28 @@ class SellerOrderReconciliationScenarioTest {
         return new FakeMarket.Item(sellerOrderId, "PURCHASE_CONFIRMED", "30000", "3000", "0", confirmedAt);
     }
 
+    private void insertSucceededRun(LocalDateTime windowFrom, LocalDateTime windowTo) {
+        jdbcTemplate.update("""
+                insert into seller_order_reconciliation_run
+                       (started_at, finished_at, result, window_from, window_to,
+                        target_count, mismatch_count, failed_page_count)
+                values (?, ?, 'SUCCEEDED', ?, ?, 0, 0, 0)
+                """, Timestamp.valueOf(windowTo), Timestamp.valueOf(windowTo), Timestamp.valueOf(windowFrom),
+                Timestamp.valueOf(windowTo));
+    }
+
     // ---- 결과 확인
 
     private List<String> mismatches() {
         return jdbcTemplate.queryForList(
                 "select seller_order_id || ' ' || mismatch_type from seller_order_reconciliation_mismatch order by id",
                 String.class);
+    }
+
+    // 이번 회차의 첫 market 요청(cursor 없음)에 보낸 from
+    private LocalDateTime firstRequestFrom() {
+        Request first = market.getAllServeEvents().getLast().getRequest();
+        return LocalDateTime.parse(first.queryParameter("from").firstValue());
     }
 
     private Map<String, Object> lastRun() {
