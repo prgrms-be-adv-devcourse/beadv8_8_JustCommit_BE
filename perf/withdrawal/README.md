@@ -1,9 +1,9 @@
 # 회원 탈퇴 응답 시간 · 장애 처리 (#531)
 
-Gateway · member · market · payment · settlement를 실제로 이은 로컬 환경에서 탈퇴 POST의 응답 시간과 장애 때의 응답 · 회원 상태를 확인한 기록이다. 대량 부하 · 처리량 측정이 아니다.
+Gateway · member · market · payment · settlement를 실제로 이은 Mac 로컬 환경에서 탈퇴 POST의 응답 시간과 장애 때의 응답 · 회원 상태를 확인한 기록이다. #708 배포 뒤 결과는 [운영 측정](#운영-측정)에 따로 기록한다. 대량 부하 · 처리량 측정이 아니다.
 결과는 **로컬 회원 정상**, **카카오 모의**, **장애**로 나눠 적고 서로 합쳐 평균 내지 않는다. 표본이 적어 p95는 쓰지 않는다.
 
-| 항목 | 상태 |
+| Mac 로컬 측정 항목 | 상태 |
 |---|---|
 | 로컬 회원 정상 경로 | 측정 (10회) |
 | 카카오 회원 정상 · 오류 · 시간 초과 | **모의 카카오로만** 측정. 실제 카카오 API는 **미실행** |
@@ -115,11 +115,91 @@ Gateway · member · market · payment · settlement를 실제로 이은 로컬 
 - 자동 재요청 없음: member가 처리한 탈퇴 POST는 회차마다 1건(`http_server_requests_seconds_count` 증가분), 대기 세션은 최대 1, Gateway 504 로그는 회차마다 1건, Gateway 라우트에 `Retry` 필터 없음
 - 잠금이 풀린 뒤 기존 Access는 401 `INVALID_TOKEN`
 
+## 운영 측정
+
+| 항목 | 값 |
+|---|---|
+| 환경 | 운영 Grafana MCP → Prometheus (`uid=prometheus`). member 1대(`10.0.7.76:8081`), Gateway 2대. 앱 지표 수집 경로는 [관측 설계](../../docs/infra/observability.md) 참조 |
+| 배포 | `9feeb03` (#708), 2026-11-30 15:13 KST 완료 |
+| 기준 조회 | 2026-11-30 15:21:35.804 KST. member `up=1`, 신규 Timer 48개 시계열의 `count` · `sum` · `max` 모두 0 |
+| 일반 회원 직접 탈퇴 뒤 | 2026-11-30 15:27:41.732 KST |
+| 카카오 연결 해제 웹훅 관측 구간 종료 | 2026-11-30 15:32:35.380 KST. Timer와 직접 탈퇴 POST를 15:32:43.476 KST에 재조회해 같은 값 확인 |
+
+### 구간별 시간
+
+각 구간의 시작과 끝 사이의 누적 `count` · `sum` 차이를 사용했다. 평균은 `Δsum / Δcount × 1000`이다. 아래 Timer 이름에는 공통 접두어 `replant_member_withdrawal_`와 접미어 `_seconds`를 생략했다.
+
+| 조회 구간 (KST) | Timer / `outcome` | Δcount (건) | Δsum (초) | 평균 (ms) | 종료 시점 `max` (ms) |
+|---|---|---:|---:|---:|---:|
+| 15:21:35.804 → 15:27:41.732 | `parallel_check` / `allowed` | 1 | 0.093716626 | 93.717 | 93.717 |
+| 〃 | `final_transaction` / `committed` | 1 | 0.331856274 | 331.856 | 331.856 |
+| 〃 | `redis_record_cutoff` / `updated` | 1 | 0.005959443 | 5.959 | 5.959 |
+| 15:27:41.732 → 15:32:35.380 | `final_transaction` / `committed` | 1 | 0.109667570 | 109.668 | 109.668 |
+| 〃 | `redis_record_cutoff` / `unchanged` | 1 | 0.023194389 | 23.194 | 23.194 |
+
+세 조회 시점 모두 48/48개 시계열을 반환했다. 각 구간에서 표에 없는 조합의 Δcount·Δsum은 0이고, 평균은 계산할 수 없다. 종료 시점 `max`는 별도로 조회했으며, 두 종료 시점 모두 해당 구간의 표에 없는 조합에서 0이었다. 이전 표본의 `max`가 남을 수 있어 Δcount만으로 종료 시점 `max`를 판단할 수 없다. 두 번째 구간의 `committed` 누적값은 2건·0.441523844초였고, `allowed`와 `updated`의 누적값은 직전 값 그대로였다.
+
+`redis_record_cutoff`의 `unchanged`는 기존 폐기 기준 시각을 유지했다는 뜻이다. 이 경우에도 Redis 키의 TTL은 바뀔 수 있다.
+
+웹훅 자동 탈퇴 경로의 market · payment · settlement 확인은 `KakaoUnlinkProcessor.processInactivated`에서 `withdrawalCheckService.check`로 직접 호출한다. `parallel_check` Timer는 직접 탈퇴의 `WithdrawalService.checkForWithdrawal`에서만 기록한다. 웹훅 관측 구간의 Timer 증가가 0이어도 웹훅 경로에서 3곳 확인을 실행했는지는 이 지표로 판단할 수 없다.
+
+### HTTP 응답과 측정 한계
+
+이전 기능 검증에서는 실제 카카오 계정으로 회원가입, replant에서 직접 탈퇴, 동일 계정의 재가입 제한을 확인했다. 당시 개별 카카오 연결 해제 API(`POST /v1/user/unlink`) 호출의 HTTP 응답 코드와 응답 시간은 측정하지 않았다. 아래 표의 카카오 연결 해제 웹훅 관측은 이번 운영 측정에서 기록한 것이다.
+
+| 경로 | 일반 회원 직접 탈퇴 구간 | 카카오 연결 해제 웹훅 관측 구간 |
+|---|---|---|
+| member `POST /api/v1/users/me/withdrawal` | 기준 시계열 없음 → HTTP 200 1건, 789.209 ms | count 1 → 1, sum 0.789208635초 유지. 추가 표본 0건 |
+| Gateway POST `routeId="member-withdrawal"` (`10.42.0.197:8080`) | 기준 시계열 없음 → HTTP 200 누적 1건, 808.214 ms. [Gateway 제한 20초](../../docs/conventions/resilience.md) 대비 4.04% | count 1 → 1, sum 0.808214103초 유지. 추가 표본 0건 |
+| member `POST /api/v1/webhooks/kakao/unlink` | 종료 시점 시계열 없음 | HTTP 200 시계열 신규 관측 1건, 수신 응답 24.036 ms. 비동기 자동 탈퇴의 완료 시간은 미측정 |
+| 실제 카카오 연결 해제 API `POST /v1/user/unlink` | 모든 `outcome`의 표본 0건 | 모든 `outcome`의 표본 0건. 실제 호출의 결과 · HTTP 상태 코드 · 응답 시간 미측정 |
+
+일반 회원 직접 탈퇴 관측 구간에서 Timer 3개의 Δsum 합계는 431.532343 ms, member 탈퇴 POST 1건의 응답 시간은 789.208635 ms로 산술 차이는 357.676292 ms였다. 같은 관측 구간의 집계값을 비교한 결과다. 요청 단위 연결 근거가 없어 차이를 계측 범위 밖 처리 시간으로 해석하거나 원인을 특정할 수 없다.
+
+최종 트랜잭션과 Redis 폐기 기준 시각 기록은 [지표 정의](../../docs/infra/observability.md#회원-탈퇴-구간별-지표)에 따라 여러 처리 경로에서 집계된다. 요청 ID가 없어 두 표본을 웹훅에 귀속하거나 다른 요청·재처리 혼입을 배제할 수 없다. 카카오 회원 직접 탈퇴의 추가 POST 표본은 관측되지 않았다. 운영 장애 재현과 p95는 이 측정 범위에 포함되지 않는다.
+
+| 서비스 · `instance` | 프로세스 시작 시각 (KST, 세 조회 시점 동일) | 첫 기준의 실제 표본 (KST) | 두 번째 기준의 실제 표본 (KST) |
+|---|---|---|---|
+| member `10.0.7.76:8081` | 2026-11-30 15:12:55.880 | 15:21:25.199 | 15:27:25.199 |
+| Gateway `10.42.0.197:8080` | 2026-11-29 21:58:06.172 | 15:20:53.449 | 15:26:53.449 |
+| Gateway `10.42.0.198:8080` | 2026-11-29 21:58:30.288 | 15:21:28.201 | 15:27:28.201 |
+
+두 구간에서 `process_start_time_seconds` 변화는 인스턴스별 0회였고, 관측된 `up` 최솟값은 모두 1이었다. 두 지표의 인스턴스·Pod 라벨 조합은 세 조회 시점과 각 검사 범위에서 같았다. Timer의 `_count`·`_sum` 32개 시계열은 두 구간 모두 리셋 0회였다. 직접 탈퇴 POST 카운터도 수집된 표본에서 리셋이 관측되지 않았다. 첫 기준에는 member와 Gateway 모두 해당 POST 시계열이 없어 첫 수집 이전의 누적값이나 리셋 여부는 확인할 수 없다.
+
+### PromQL
+
+운영 Prometheus를 `2026-11-30T06:21:35.804Z`, `06:27:41.732Z`, `06:32:35.380Z`에 고정해 즉시 재조회했다. 시작 시각과 `up`의 실제 기준 표본은 위 표와 같다. Timer의 48개 시계열과 두 번째 기준의 member 직접 탈퇴 POST는 member와 같은 시각에 수집됐다. 두 번째 기준의 Gateway 직접 탈퇴 POST는 `10.42.0.197:8080`과 같은 시각에 수집됐다.
+
+```promql
+{__name__=~"replant_member_withdrawal_(parallel_check|final_transaction|redis_record_cutoff|kakao_unlink)_seconds_(count|sum|max)",service="member"}
+{__name__=~"http_server_requests_seconds_(count|sum|max)",service="member",method="POST",uri="/api/v1/users/me/withdrawal"}
+{__name__=~"spring_cloud_gateway_requests_seconds_(count|sum|max)",service="gateway",httpMethod="POST",routeId="member-withdrawal"}
+{__name__=~"http_server_requests_seconds_(count|sum)",service="member",uri=~"(?i).*(kakao|unlink|webhook).*"}
+up{service=~"member|gateway",job="spring"}
+process_start_time_seconds{service=~"member|gateway"}
+timestamp(process_start_time_seconds{service=~"member|gateway"})
+timestamp(up{service=~"member|gateway",job="spring"})
+timestamp(replant_member_withdrawal_parallel_check_seconds_count{service="member"})
+timestamp(http_server_requests_seconds_count{service="member",method="POST",uri="/api/v1/users/me/withdrawal"})
+timestamp(spring_cloud_gateway_requests_seconds_count{service="gateway",httpMethod="POST",routeId="member-withdrawal"})
+changes(process_start_time_seconds{service=~"member|gateway"}[408284ms])
+count_over_time(process_start_time_seconds{service=~"member|gateway"}[408284ms])
+count_over_time(up{service=~"member|gateway",job="spring"}[408284ms])
+min_over_time(up{service=~"member|gateway",job="spring"}[408284ms])
+resets(replant_member_withdrawal_parallel_check_seconds_count{service="member"}[408284ms])
+resets(http_server_requests_seconds_count{service="member",method="POST",uri="/api/v1/users/me/withdrawal"}[408284ms])
+resets(spring_cloud_gateway_requests_seconds_count{service="gateway",httpMethod="POST",routeId="member-withdrawal"}[408284ms])
+```
+
+PromQL 범위 선택자는 왼쪽 경계를 제외한다. 각 구간의 종료 시각을 유지하고 왼쪽 경계를 가장 이른 실제 기준 표본보다 1 ms 앞에 두었다. 첫 구간은 `[408284ms]`(15:20:53.448 KST부터), 두 번째는 `[341932ms]`(15:26:53.448 KST부터)로 같은 검사를 실행했다. `timestamp`는 Timer 4종과 두 직접 탈퇴 POST 지표의 `_count` · `_sum` · `_max`를 각각 조회했다. `resets`는 같은 지표의 `_count`와 `_sum`을 각각 조회했다.
+
 ## 측정하지 않은 것
+
+아래 표는 위 Mac 로컬 측정의 범위다.
 
 | 항목 | 이유 · 남은 일 |
 |---|---|
-| 구간별 시간 (3곳 병렬 확인 · 카카오 연결 해제 · 최종 DB · Redis 처리) | 위 Mac 측정 당시에는 구간 계측이 없었다. 후속 #708의 [지표 정의와 조회 방법](../../docs/infra/observability.md#회원-탈퇴-구간별-지표)을 사용해 별도 회차로 측정한다 |
+| 구간별 시간 (3곳 병렬 확인 · 카카오 연결 해제 · 최종 DB · Redis 처리) | Mac 측정 당시에는 구간 계측이 없었다. #708 배포 뒤 확인 내용은 [운영 측정](#운영-측정) 참조 |
 | 실제 카카오 API | 호출하지 않음. 실제 카카오 연결 해제 시간 · 오류 형식은 이 기록에 없다 |
 | 그 밖의 장애 | market · payment 단독 장애, 여러 곳 동시 장애, 카카오 연결 실패 · `-101`, 재처리까지 실패하는 긴 Redis 장애, 카카오 회원의 504 |
 | 운영 환경 | 로컬 한 기계라 절대값은 운영과 다르다 |
@@ -128,7 +208,7 @@ Gateway · member · market · payment · settlement를 실제로 이은 로컬 
 
 - Gateway 504 원본 CSV의 `member_active_posts_mid_wait` 열(전부 0)은 **무효**다. 측정 스크립트가 `http_server_requests_active_seconds_active_count`를 찾았지만 실제 지표 이름은 `http_server_requests_active_seconds_gcount`였다. 판단에 쓰지 않았고, 처리 중 요청 수 대신 끝난 요청 수와 대기 세션 수를 근거로 했다
 - 원본 CSV · 측정 스크립트는 이 저장소에 넣지 않았다. 결과 · 로그에 토큰 · 비밀번호 · 키 값이 없는 것을 확인했다
-- 이 문서의 표본 수 · 평균 · 중앙값 · 최댓값은 회차별 원본 CSV 7개(측정 회차만, 워밍업 제외. 시각 추적용 trace CSV 2개는 쓰지 않음)에서 다시 계산해 일치하는 것을 확인했다
+- 2026-11-26 Mac 로컬 측정의 표본 수 · 평균 · 중앙값 · 최댓값은 회차별 원본 CSV 7개(측정 회차만, 워밍업 제외. 시각 추적용 trace CSV 2개는 쓰지 않음)에서 다시 계산해 일치하는 것을 확인했다. [운영 측정](#운영-측정)의 수치는 CSV가 아니라 운영 Prometheus 재조회 값의 차이로 계산했으며 이 CSV와 대조하지 않았다
 
 ## 다시 재기
 
