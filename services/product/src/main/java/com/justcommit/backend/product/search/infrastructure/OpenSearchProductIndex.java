@@ -4,13 +4,21 @@ import com.justcommit.backend.product.search.application.ProductDocument;
 import com.justcommit.backend.product.search.application.ProductSearchIndex;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.opensearch.client.opensearch.OpenSearchClient;
+import org.opensearch.client.opensearch._types.FieldValue;
 import org.opensearch.client.opensearch._types.OpenSearchException;
+import org.opensearch.client.opensearch._types.SortOrder;
 import org.opensearch.client.opensearch._types.VersionType;
 import org.opensearch.client.opensearch.core.BulkResponse;
+import org.opensearch.client.opensearch.core.MgetResponse;
+import org.opensearch.client.opensearch.core.SearchResponse;
+import org.opensearch.client.opensearch.core.mget.MultiGetResponseItem;
+import org.opensearch.client.opensearch.core.search.Hit;
 import org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import org.opensearch.client.opensearch.core.bulk.BulkResponseItem;
 import org.opensearch.client.transport.httpclient5.ResponseException;
@@ -149,9 +157,10 @@ public class OpenSearchProductIndex implements ProductSearchIndex {
     }
 
     @Override
-    public String createNextIndex(String current) {
-        String next = ProductIndexAdmin.nextIndexName(current);
+    public String createNextIndex(String current, Long jobId) {
+        String next;
         try {
+            next = ProductIndexAdmin.nextIndexName(current, indexAdmin.existingIndices(), jobId);
             indexAdmin.create(next, false);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -184,6 +193,58 @@ public class OpenSearchProductIndex implements ProductSearchIndex {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    @Override
+    public Map<Long, Long> versions(List<Long> productIds) {
+        Map<Long, Long> versions = new HashMap<>();
+        if (productIds.isEmpty()) {
+            return versions;
+        }
+        MgetResponse<Void> response;
+        try {
+            // 본문은 필요 없고 버전만 (문서가 없으면 found=false)
+            response = client.mget(request -> request
+                    .index(ProductIndexInitializer.ALIAS)
+                    .ids(productIds.stream().map(String::valueOf).toList())
+                    .source(source -> source.fetch(false)), Void.class);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        for (MultiGetResponseItem<Void> item : response.docs()) {
+            if (item.isFailure()) {
+                // 한 건이라도 못 읽으면 「문서 없음」으로 보고 잘못 고치지 않게 배치 전체를 실패시킴
+                throw new IllegalStateException("상품 문서 버전을 읽지 못함: productId=" + item.failure().id()
+                        + ", reason=" + item.failure().error().reason());
+            }
+            if (item.result().found() && item.result().version() != null) {
+                versions.put(Long.valueOf(item.result().id()), item.result().version());
+            }
+        }
+        return versions;
+    }
+
+    @Override
+    public List<IndexedVersion> scan(long afterId, int size) {
+        SearchResponse<Void> response;
+        try {
+            response = client.search(request -> request
+                    .index(ProductIndexInitializer.ALIAS)
+                    .size(size)
+                    .source(source -> source.fetch(false))
+                    .version(true)
+                    .sort(sort -> sort.field(field -> field.field("productId").order(SortOrder.Asc)))
+                    .searchAfter(List.of(FieldValue.of(afterId))), Void.class);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return response.hits().hits().stream()
+                .map(OpenSearchProductIndex::toIndexedVersion)
+                .toList();
+    }
+
+    private static IndexedVersion toIndexedVersion(Hit<Void> hit) {
+        return new IndexedVersion(Long.valueOf(hit.id()), hit.version() == null ? 0L : hit.version());
     }
 
     private static BulkOperation toOperation(Write write) {

@@ -1,7 +1,7 @@
 # 테스트 시나리오
 
 > 언제 읽나: 시나리오 ID로 내용을 찾거나 결과를 기록할 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-25 · 관련: [노션 「테스트 시나리오」 4절](https://www.notion.so/410f93f59cb0808e85ddcfccfaa34bd6)
+> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: [노션 「테스트 시나리오」 4절](https://www.notion.so/410f93f59cb0808e85ddcfccfaa34bd6)
 
 시나리오마다 어느 서비스의 테스트인지, 무엇을 대신 세우는지(WireMock · 테스트 Kafka · Clock 등), 무엇을 확인하는지는 노션 「테스트 시나리오」 4절 표에 있습니다. 이 문서는 ID · 문장 · 결과 기록용입니다.
 
@@ -45,13 +45,13 @@
 | S-C02 | 상품 숨김 → 검색 · 목록 제외, 진행 중 결제는 유지 | 규칙 | 통합 | PR |  | 검색 · 목록 제외 확인 (11/19): 숨김 이벤트 → 문서 `hidden` → OpenSearch 검색 제외 · 해제 시 다시 노출(`ProductSearchIndexScenarioTest`), 키워드 검색 · LIKE 대체 · 목록 제외(`ProductSearchIntegrationTest` · `ProductSpecificationsTest`). 진행 중 결제 유지는 이 PR에서 확인 안 함 |
 | S-C03 | 판매 완료 이벤트(`market.order-paid.v1`)를 두 번 받음 → 1번만 반영, 이미 해제돼 바뀐 상품이 0건이어도 정상 | 중복 | 통합 | PR |  |  |
 | S-C04 | 같은 상품을 두 명이 동시 주문 → 한 명만 예약 성공 | 경계 | 통합 | PR |  |  |
-| S-C05 | 사진 검수: 유해 → `HARMFUL_IMAGE` / 씨앗 · 삽수 → `PROHIBITED_FORM` / 금지 품종 0.7 이상 → `BANNED_SPECIES` / 확신도 낮음 · 기타 품종 → 관리자 확인 / 통과 → `ACTIVE` · `ProductApproved` → 판매자 통과 알림 | 규칙 | 통합 | PR |  |  |
-| S-C06 | 자동 반려 → 이의 신청(같은 버전 1번) → 관리자 통과 / 관리자 반려는 이의 신청 불가 409 | 규칙 | 통합 | PR |  |  |
-| S-C07 | 관리자 확인 12시간 지나면 목록에 지연 표시 → 24시간 지나면 기한 스케줄러가 `REVIEW_EXPIRED`로 자동 반려, 등록 제한에 세지 않음 (관리자 알림은 notification 연동 때) | 규칙 | 통합 | PR |  |  |
+| S-C05 | 사진 검수: 유해 → `HARMFUL_IMAGE` / 씨앗 · 삽수 → `PROHIBITED_FORM` / 금지 품종 0.7 이상 → `BANNED_SPECIES` / 확신도 낮음 · 기타 품종 → 관리자 확인 / 통과 → `ACTIVE` · `ProductApproved` → 판매자 통과 알림 | 규칙 | 통합 | PR |  | 검증 (11/29, #619): 유해 · 금지 형태 · 금지 품종 반려, 확신도 낮음 · 기타 품종 관리자 확인, 통과 → `ACTIVE` · 상태 변경 이벤트(`ImageReviewServiceIntegrationTest`). 판매자 통과 알림(notification)은 이 테스트에서 확인하지 않음 |
+| S-C06 | 자동 반려 → 이의 신청(같은 버전 1번) → 관리자 통과 / 관리자 반려는 이의 신청 불가 409 | 규칙 | 통합 | PR |  | 검증 (11/29, #619): 자동 반려 → 이의 신청 → 관리자 통과, 같은 버전 1번(`APPEAL_ALREADY_USED`), 관리자 반려 · 기한 초과 반려는 409 `APPEAL_NOT_ALLOWED`(`SellerImageReviewServiceIntegrationTest`) |
+| S-C07 | 관리자 확인 12시간 지나면 목록에 지연 표시 → 24시간 지나면 기한 스케줄러가 `REVIEW_EXPIRED`로 자동 반려, 등록 제한에 세지 않음 (관리자 알림은 notification 연동 때) | 규칙 | 통합 | PR |  | 검증 (11/29, #619): 12시간 지연 표시 · 24시간 뒤 `REVIEW_EXPIRED` 자동 반려 · 최근 7일 반려 수에 안 셈(`AdminImageReviewServiceIntegrationTest`). 관리자 알림은 notification 연동 때 |
 | S-C08 | 예약 때 주문서 가격(`expectedPrice`)이 하나라도 다름 → 409 `PRICE_CHANGED`, 아무것도 예약 안 함 | 규칙 | 통합 | PR |  |  |
 | S-C09 | 해제 이벤트(`market.order-failed.v1`)가 예약보다 먼저 도착 → 늦게 온 예약은 409 (`product_reservation` `RELEASED`) | 경계 | 통합 | PR |  |  |
-| S-C10 | 사진 검수 엔진 오류: 외부 API가 재시도 후에도 실패 → `ENGINE_ERROR` → 5분 간격 재처리 성공하면 정상 판정 / 3회 모두 실패하면 관리자 확인(사유 `ENGINE_ERROR`), 재처리는 하루 30회 · 재검수 2회에 세지 않음, 그사이 상품이 수정되면(검수 버전 다름) 재처리 안 함, 30분이 지나도 `REQUESTED`인 검수(멈춘 검수 요청)도 재처리 | 장애 | 통합 | PR |  |  |
-| S-C11 | 반려된 상품 수정 → 재검수 1회씩, 2번 다 쓰면 세 번째 수정 409 `RESUBMIT_LIMIT_EXCEEDED` / 이의 신청 중 수정도 1회 / 기한 초과 뒤 수정 · 재요청은 세지 않음 | 규칙 | 통합 | PR |  |  |
+| S-C10 | 사진 검수 엔진 오류: 외부 API가 재시도 후에도 실패 → `ENGINE_ERROR` → 5분 간격 재처리 성공하면 정상 판정 / 3회 모두 실패하면 관리자 확인(사유 `ENGINE_ERROR`), 재처리는 하루 30회 · 재검수 2회에 세지 않음, 그사이 상품이 수정되면(검수 버전 다름) 재처리 안 함, 30분이 지나도 `REQUESTED`인 검수(멈춘 검수 요청)도 재처리 | 장애 | 통합 | PR |  | 검증 (11/29, #619): 엔진 오류 대기 · 재처리 성공 · 3회 소진 관리자 확인 · 버전 바뀌면 재처리 안 함 · 멈춘 검수 요청 재처리 · 글 검사 오류 시 판매 상태 유지 및 재처리 대기(`textOnlyEngineErrorKeepsActive`, 재처리 호출은 안 함), 사진 읽기 실패 재처리(`imageReadFailureIsRetried`), 검수 시간 상한 초과 재처리(`timeBudgetExceededIsRetried`) (`ImageReviewServiceIntegrationTest`). 하루 30회에 안 세는 것은 확인, 재검수 2회에 안 세는 것은 따로 확인하지 않음 |
+| S-C11 | 반려된 상품 수정 → 재검수 1회씩, 2번 다 쓰면 세 번째 수정 409 `RESUBMIT_LIMIT_EXCEEDED` / 이의 신청 중 수정도 1회 / 기한 초과 뒤 수정 · 재요청은 세지 않음 | 규칙 | 통합 | PR |  | 검증 (11/29, #619): 재검수 1회씩 · 세 번째 수정 409 `RESUBMIT_LIMIT_EXCEEDED`(롤백), 이의 신청 중 수정 1회, 검수 중 · 판매 중 · 기한 초과 뒤 수정은 안 셈(`SellerImageReviewServiceIntegrationTest`) |
 
 ## D. 주문 · 결제 Saga
 
@@ -110,6 +110,9 @@
 | S-F10 | 택배 취소 큐: 택배사 취소됨 → `CANCELLED` + 결과 행, 409(누른 시각 2km 안) → `CANCEL_LOCKED` + 결과 행, 반송 → 결과 행 반송 표시 | 규칙 | 통합 | PR |  |  |
 | S-F11 | 택배 취소 응답 없음 → `CANCEL_PENDING` 유지 · `last_error`, 10초 → 30초 → 1분 뒤 같은 누른 시각으로 다시 보냄 | 장애 | 통합 | PR |  |  |
 | S-F12 | 10분 넘게 남은 `READY` · `CANCEL_PENDING` 수가 `replant_shipment_stuck` 지표로 보임 | 관측 | 통합 | PR |  |  |
+| S-F13 | 택배 예약 400 · 409 `IDEMPOTENCY_KEY_REUSED` → `REVIEW_REQUIRED`, 다시 부르지 않음, 지표에 바로 보임. 5xx · 시간 초과 · 401 · 404 → `READY` 재시도 | 장애 | 통합 | PR |  |  |
+| S-F14 | 예약 중 구매자 취소로 409 `ORDER_ALREADY_CANCELLED` → `CANCEL_PENDING` 유지, 택배 취소 큐가 `CANCELLED`. `READY`인데 이 응답이면 `REVIEW_REQUIRED` | 경계 | 통합 | PR |  |  |
+| S-F15 | 택배 예약 첫 시도 시간 초과(택배사는 저장) → 판매자 배송지 변경 → 재시도에 첫 본문이 그대로 가서 409 없이 `BOOKED`, 저장 본문은 암호문 · 예약 뒤 비움 | 장애 | 통합 | PR |  |  |
 
 ## G. 구매 확정 · 정산
 

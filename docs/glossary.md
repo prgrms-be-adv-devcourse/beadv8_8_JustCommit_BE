@@ -1,7 +1,7 @@
 # 용어집 (유비쿼터스 언어)
 
 > 언제 읽나: 같은 대상을 부르는 표준 이름을 찾을 때, 별칭(다른 이름 · 일상어 · 영문)으로 검색할 때, 코드 이름과 문서 이름을 맞출 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-25 · 관련: 노션 「유비쿼터스 언어 정리」, 전체
+> 상태: ✅ 확정 · 마지막 수정 2026-11-27 · 관련: 노션 「유비쿼터스 언어 정리」, 전체
 
 문서 · 코드 · PR · 회의에서는 「표준 용어」만 씁니다. 「별칭」은 검색용이며 본문에 쓰지 않습니다. 시간 · 금액 · 횟수 같은 값은 여기 적지 않고 「원본」 문서를 봅니다.
 
@@ -74,7 +74,7 @@
 | 정산 대사 | `SettlementReconciliation` | 대사, 정합성 검사, reconciliation | settlement의 정산과 payment의 정산 원장을 매일 비교해 어긋난 곳을 기록하는 것. 데이터는 고치지 않음 | [구매 확정 → 정산](flows/confirm-settlement.md#정산-대사) |
 | 대사 불일치 | `settlement_reconciliation_mismatch` (`MismatchType`) | 불일치, mismatch | 정산 대사가 찾은 어긋남 한 건. 운영자가 `resolved_at`을 채우기 전까지 미해결로 알림 | [구매 확정 → 정산](flows/confirm-settlement.md#정산-대사) |
 | 결과 불명 | `InternalApiResultUnknownException` | 타임아웃, 알 수 없음 | 응답이 없어 상대가 처리했는지 모르는 상태. 바로 되돌리지 않고 같은 멱등 키로 확인 | [장애 처리](conventions/resilience.md#결과-불명-처리) |
-| 확인 필요 | `REVIEW_REQUIRED` | 수동 처리, 사람 확인 (돈 · 주문) | 자동 복구를 포기하고 사람이 확인해야 하는 상태. 주문(결제 결과 불명)과 주문상품(환불 거절, 환불 결과 불명) 모두 | [스케줄러](reference/schedulers.md) |
+| 확인 필요 | `REVIEW_REQUIRED` | 수동 처리, 사람 확인 (돈 · 주문) | 자동 복구를 포기하고 사람이 확인해야 하는 상태. 주문(결제 결과 불명), 주문상품(환불 거절, 환불 결과 불명), 배송(택배사가 예약을 거절, 화면에는 `READY`로 보임) | [스케줄러](reference/schedulers.md), [배송 확인 필요 처리](infra/shipment-review-runbook.md) |
 
 ## 상품 · 검수
 
@@ -86,6 +86,7 @@
 | 거래 중 | `PAYMENT_PENDING` (상품) | 결제중, 예약됨 | 주문에 예약된 상품. 화면에 「거래 중」으로 표시 | [product 정책](services/product.md#정책) |
 | 판매 완료 | `SOLD_OUT` · `market.order-paid.v1` | 판매완료, 품절 | 결제가 끝난 상품 | [product 정책](services/product.md#정책) |
 | 숨김 | `hidden` | 비공개 | 상태와 별개로, 판매자 본인만 보게 하는 표시 | [product 정책](services/product.md#정책) |
+| 강제 숨김 | `adminHidden` · `PATCH admin/products/{id}/hidden` | 관리자 숨김 | 관리자가 사유와 함께 상품을 구매자에게서 숨기는 것. 판매자 숨김과 따로라 판매자는 풀 수 없음 | [product 정책](services/product.md#정책) |
 | 예약 · 예약 해제 | `products/reservations` · `PRODUCT_RESERVATION` · `market.order-expired.v1` · `market.order-failed.v1` | 상품 잡기, 상품 풀기 | 주문할 때 상품을 그 주문에 묶는 것 · 결제 전에 만료 · 결제 확정 실패로 푸는 것 | [내부 API](reference/internal-apis.md) |
 | 판매 재개 | `releaseItem` (`hidden`) · `market.order-item-cancelled.v1` · `market.order-item-returned.v1` | 해제, 재판매 | 판매 완료 상품을 다시 판매 중으로 돌리는 것 (거절 · 반품이면 숨김) | [product 정책](services/product.md#정책) |
 | 검수 | `REVIEW_PENDING` · `IMAGE_REVIEW` | 심사, 이미지 리뷰 | 등록 · 수정한 상품의 사진 · 글을 자동으로 확인하는 것 | [사진 검수](flows/image-review.md) |
@@ -99,6 +100,7 @@
 | 상품 스냅샷 | `product_snapshot` | 상품 사본 (ai) | ai가 상품 이벤트로 채우는 상품 정보 사본 (상품 ID · 품종 ID · 판매자 ID · 상태 · 숨김 · 상품 버전, 챗봇용 제목 · 가격 · 대표 사진 · 설명 · 키우기 메모 · 크기, 모든 상태). 추천 · 챗봇은 판매 중만 고름 | [ADR 0021](decisions/0021-product-event-payload-ai-snapshot.md) |
 | 품종 의미 검색 | `SpeciesSearchService` · `speciesSearches` | 문장으로 찾기, 의미 검색, 벡터 검색 | 사용자가 쓴 문장을 임베딩해 품종 벡터에서 가까운 품종과 그 품종의 판매 중 상품을 찾는 것. 상품 의미 검색 · 챗봇과 다름 | [검색 · 추천](flows/search-recommend.md#의미-검색) |
 | 상품 문서 | `ProductDocumentFactory` · `product_vector_store` | 상품 임베딩 | 챗봇 의미 검색용으로 상품 하나를 글로 만든 것 (제목 · 품종 특징 · 설명 · 키우기 메모 · 크기). 임베딩해 상품 벡터로 저장 | [ADR 0031](decisions/0031-chatbot-rag-product-document-payload-v3.md) |
+| 질문 임베딩 캐시 | `QueryEmbeddingCache` | 임베딩 캐시, 벡터 캐시 | 품종 의미 검색 · 챗봇이 같은 질문을 다시 임베딩하지 않게 질문 벡터를 ai 파드 메모리에 잠시 저장한 것 | [검색 · 추천](flows/search-recommend.md#의미-검색) |
 | 추천 평가 세트 | `eval-pairs.csv` | 정답 쌍, 정답 조합 | 누가 봐도 같이 키우기 좋은 품종 짝과 근거. 장바구니 추천 Top-10에 정답 품종이 들어오는 수(적중 수)로 점수 규칙을 비교 | [검색 · 추천](flows/search-recommend.md) |
 
 ## 회원 · 인증
@@ -152,6 +154,7 @@
 | 분산 추적 | Tempo · `traceparent` | 트레이싱, 트레이스, span, Jaeger, Zipkin | 요청 하나가 Gateway · 서비스 · DB · 외부 API를 거치며 구간마다 걸린 시간을 이어 기록한 것. traceId로 로그와 연결 | [관측](infra/observability.md) |
 | exporter | node-exporter · postgres-exporter | 익스포터 | 지표를 스스로 내보내지 못하는 서버 · DB 옆에 붙어 Prometheus 형식으로 대신 내보내는 작은 프로그램 | [관측](infra/observability.md) |
 | CPU steal | `node_cpu_seconds_total{mode="steal"}` | 스틸, 뺏긴 CPU | t3 크레딧이 바닥나 AWS가 CPU를 묶을 때 오르는 「뺏긴 CPU 시간」. 부하 측정 무효 판단 기준 | [관측](infra/observability.md) |
+| AI 요약 | Grafana 주석 태그 `ai-summary` · `/grafana-summary` | AI 노트, 클로드 노트, annotation | Claude Code가 Grafana MCP로 로그 · 지표를 조회해 만든 장애 요약 · 원인 후보. Grafana 주석으로 남겨 대시보드 「AI 요약」 패널에서 봄 | [관측](infra/observability.md) |
 | ai-service | – | AI 서버, 추천 서버 | 품종 임베딩 · 추천 · 챗봇을 맡는 서비스 | [ai](services/ai.md) |
 
 ## 이름 통일 기준

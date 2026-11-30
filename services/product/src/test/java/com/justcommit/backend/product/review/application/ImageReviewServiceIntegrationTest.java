@@ -56,6 +56,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -65,6 +68,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
@@ -76,7 +80,7 @@ import static org.mockito.Mockito.verify;
 @DataJpaTest
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaAuditingConfig.class, ClockConfig.class, ImageReviewService.class, ReviewJudgeProvider.class, ReviewResultPublisher.class, ProductEventPublisher.class,
+@Import({JpaAuditingConfig.class, ImageReviewService.class, ReviewJudgeProvider.class, ReviewResultPublisher.class, ProductEventPublisher.class,
         BannedListService.class, ImageReviewServiceIntegrationTest.Config.class})
 @Testcontainers(disabledWithoutDocker = true)
 // 서비스가 트랜잭션을 나눠 쓰므로 테스트 메서드는 트랜잭션으로 감싸지 않음
@@ -102,10 +106,52 @@ class ImageReviewServiceIntegrationTest {
         JsonMapper jsonMapper() {
             return JsonMapper.builder().build();
         }
+
+        // ClockConfig 대신: 검수 시간 상한 테스트에서 시간을 앞당길 수 있는 한국 시간 Clock
+        @Bean
+        MovableClock clock() {
+            return new MovableClock(ClockConfig.SEOUL);
+        }
+    }
+
+    /** 실제 시각 + 앞당긴 시간. 테스트가 끝나면 cleanUp에서 되돌린다 */
+    static final class MovableClock extends Clock {
+
+        private final ZoneId zone;
+        private volatile Duration offset = Duration.ZERO;
+
+        MovableClock(ZoneId zone) {
+            this.zone = zone;
+        }
+
+        void advance(Duration duration) {
+            offset = offset.plus(duration);
+        }
+
+        void reset() {
+            offset = Duration.ZERO;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            MovableClock clock = new MovableClock(zone);
+            clock.offset = offset;
+            return clock;
+        }
+
+        @Override
+        public Instant instant() {
+            return Instant.now().plus(offset);
+        }
     }
 
     // 서비스와 같은 한국 시간 Clock으로 시각을 만든다 (JVM · DB 시간대가 UTC인 CI에서도 같은 기준)
-    @Autowired Clock clock;
+    @Autowired MovableClock clock;
 
     @Autowired ImageReviewService imageReviewService;
     @Autowired ImageReviewRepository imageReviewRepository;
@@ -135,6 +181,7 @@ class ImageReviewServiceIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        clock.reset();
         imageReviewRepository.deleteAllInBatch();
         jdbc.update("delete from product_image");
         productRepository.deleteAllInBatch();
@@ -577,6 +624,70 @@ class ImageReviewServiceIntegrationTest {
 
         makeRetryDue();
         assertThat(imageReviewService.retryEngineErrors()).isZero();   // 더는 재처리하지 않음
+    }
+
+    @Test
+    @DisplayName("[S-C10] 사진 읽기 실패: 외부 API를 부르지 않고 ENGINE_ERROR로 재처리 대기, 다시 읽히면 정상 판정")
+    void imageReadFailureIsRetried() {
+        keysConfigured();
+        identifyAs(MONSTERA, 0.95);
+        willThrow(new IllegalStateException("NoSuchKey")).given(imageReader).read(anyString());
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertThat(reload(product).getStatus()).isEqualTo(ProductStatus.REVIEW_PENDING);
+        ImageReview review = reviewOf(product, 0);
+        assertThat(review.getStatus()).isEqualTo(ReviewStatus.ENGINE_ERROR);
+        assertThat(review.getDecision()).isNull();
+        assertThat(review.getRetryCount()).isZero();
+        assertThat(review.getErrorMessage()).contains("사진 읽기 실패");
+        verify(moderationClient, never()).isImageFlagged(any());
+        verify(moderationClient, never()).isTextFlagged(anyString());
+        verify(plantIdentifier, never()).identify(anyList(), anyList());
+
+        // 저장소가 돌아오면 재처리에서 정상 판정
+        willReturn(new ImageData(new byte[]{1}, "image/jpeg")).given(imageReader).read(anyString());
+        makeRetryDue();
+        assertThat(imageReviewService.retryEngineErrors()).isEqualTo(1);
+
+        assertThat(reload(product).getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        review = reviewOf(product, 0);
+        assertThat(review.getStatus()).isEqualTo(ReviewStatus.DONE);
+        assertThat(review.getDecision()).isEqualTo(ReviewDecision.APPROVED);
+        assertThat(review.getRetryCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("[S-C10] 검수 시간 상한(2분)을 넘으면 새 외부 호출을 시작하지 않고 ENGINE_ERROR로 재처리 대기")
+    void timeBudgetExceededIsRetried() {
+        keysConfigured();
+        identifyAs(MONSTERA, 0.95);
+        // 글 유해 검사가 상한을 넘겨 끝남 → 다음 단계(식물 식별)는 시작하지 않음
+        willAnswer(invocation -> {
+            clock.advance(ImageReviewService.REVIEW_TIME_BUDGET.plusSeconds(1));
+            return false;
+        }).given(moderationClient).isTextFlagged(anyString());
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertThat(reload(product).getStatus()).isEqualTo(ProductStatus.REVIEW_PENDING);
+        ImageReview review = reviewOf(product, 0);
+        assertThat(review.getStatus()).isEqualTo(ReviewStatus.ENGINE_ERROR);
+        assertThat(review.getDecision()).isNull();
+        assertThat(review.getRetryCount()).isZero();
+        assertThat(review.getErrorMessage()).contains("검수 시간 상한");
+        verify(plantIdentifier, never()).identify(anyList(), anyList());
+
+        // 재처리는 상한을 새로 잡아 정상 판정
+        willReturn(false).given(moderationClient).isTextFlagged(anyString());
+        makeRetryDue();
+        assertThat(imageReviewService.retryEngineErrors()).isEqualTo(1);
+
+        assertThat(reload(product).getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        assertThat(reviewOf(product, 0).getRetryCount()).isEqualTo(1);
+        verify(plantIdentifier, times(1)).identify(anyList(), anyList());
     }
 
     @Test
