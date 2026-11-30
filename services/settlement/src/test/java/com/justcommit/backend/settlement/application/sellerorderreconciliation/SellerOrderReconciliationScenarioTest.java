@@ -44,6 +44,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
@@ -230,6 +232,52 @@ class SellerOrderReconciliationScenarioTest {
                 .containsEntry("failed_page_count", 1);
     }
 
+    @ParameterizedTest(name = "market 응답: {0}")
+    @ValueSource(strings = {"같은 nextCursor 반복", "같은 페이지 sellerOrderId 중복", "다른 페이지 sellerOrderId 중복"})
+    @DisplayName("market 응답의 커서가 어긋나면(같은 nextCursor 반복, sellerOrderId 중복) 이번 회차는 불일치를 기록하지 않고 FAILED")
+    void inconsistentMarketPagesRecordNothing(String failure) {
+        LocalDateTime closedAt = now.minusHours(1);
+        long first = ++sellerOrderSeq;
+        long second = ++sellerOrderSeq;
+        settlementOnly(now.minusHours(2)); // 비교했다면 ORPHAN_SETTLEMENT
+        String cursor = closedAt + "_" + first;
+        switch (failure) {
+            case "같은 nextCursor 반복" -> {
+                // 두 번째 페이지가 다시 같은 cursor를 주면 끝나지 않으므로 응답 오류로 본다
+                stubPage(null, List.of(item(first, closedAt)), cursor);
+                stubPage(cursor, List.of(item(second, closedAt)), cursor);
+            }
+            case "같은 페이지 sellerOrderId 중복" ->
+                    stubPage(null, List.of(item(first, closedAt), item(first, closedAt)), null);
+            default -> {
+                stubPage(null, List.of(item(first, closedAt)), cursor);
+                stubPage(cursor, List.of(item(first, closedAt)), null);
+            }
+        }
+
+        assertThat(reconciliationService.reconcile()).isEqualTo(ReconciliationRunResult.FAILED);
+
+        // first, second는 정산이 없어 비교했다면 MISSING_SETTLEMENT가 나왔을 것
+        assertThat(mismatches()).isEmpty();
+        assertThat(lastRun()).containsEntry("result", "FAILED").containsEntry("mismatch_count", 0)
+                .containsEntry("failed_page_count", 1);
+    }
+
+    @Test
+    @DisplayName("고아 후보 조회는 market과 같은 [from, to): from과 to - 1µs는 포함, from - 1µs와 to는 제외")
+    void orphanCandidateWindowBoundary() {
+        LocalDateTime from = now.minusHours(10);
+        LocalDateTime to = now.minusHours(5);
+        settlementOnly(from.minus(1, ChronoUnit.MICROS));
+        long atFrom = settlementOnly(from);
+        long justBeforeTo = settlementOnly(to.minus(1, ChronoUnit.MICROS));
+        settlementOnly(to);
+
+        assertThat(settlementRepository.findSellerOrderSettlementsClosedBetween(from, to))
+                .extracting(SellerOrderSettlement::sellerOrderId)
+                .containsExactly(atFrom, justBeforeTo);
+    }
+
     @Test
     @DisplayName("같은 불일치를 두 회차가 찾아도 미해결 행은 한 건이다")
     void sameMismatchRecordedOnce() {
@@ -344,6 +392,23 @@ class SellerOrderReconciliationScenarioTest {
         settlementService.settle(sellerOrderId, SELLER_ID, new BigDecimal("30000"), new BigDecimal("3000"),
                 BigDecimal.ZERO, "몬스테라", closedAt);
         return sellerOrderId;
+    }
+
+    // ---- market 응답 직접 지정 (FakeMarket보다 우선)
+
+    // cursor가 null이면 첫 페이지(cursor 없음) 요청에, 아니면 그 cursor 요청에 답한다
+    private void stubPage(String cursor, List<FakeMarket.Item> items, String nextCursor) {
+        String body = """
+                {"status":200,"message":"정산 대상 판매자 주문을 조회했습니다.","data":{"items":[%s],"nextCursor":%s}}
+                """.formatted(items.stream().map(FakeMarket.Item::json).collect(Collectors.joining(",")),
+                nextCursor == null ? "null" : "\"" + nextCursor + "\"");
+        market.stubFor(get(urlPathEqualTo(TARGETS)).atPriority(1)
+                .withQueryParam("cursor", cursor == null ? absent() : equalTo(cursor))
+                .willReturn(okJson(body)));
+    }
+
+    private static FakeMarket.Item item(long sellerOrderId, LocalDateTime confirmedAt) {
+        return new FakeMarket.Item(sellerOrderId, "PURCHASE_CONFIRMED", "30000", "3000", "0", confirmedAt);
     }
 
     // ---- 결과 확인
