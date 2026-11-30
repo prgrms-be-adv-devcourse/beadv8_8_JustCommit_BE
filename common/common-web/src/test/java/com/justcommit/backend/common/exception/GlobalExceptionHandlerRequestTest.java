@@ -9,6 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 
 import java.lang.reflect.Method;
@@ -31,6 +32,19 @@ class GlobalExceptionHandlerRequestTest {
     assertThat(response.getStatusCode().value()).isEqualTo(400);
     assertThat(response.getBody().code()).isEqualTo("MISSING_HEADER");
     assertThat(response.getBody().message()).contains("Idempotency-Key");
+  }
+
+  @Test
+  @DisplayName("지원하지 않는 HTTP 메서드면 405 METHOD_NOT_ALLOWED, 쓸 수 있는 메서드는 Allow 헤더로")
+  void returns405WithAllowHeader() {
+    HttpRequestMethodNotSupportedException exception =
+        new HttpRequestMethodNotSupportedException("DELETE", List.of("GET", "POST"));
+
+    ResponseEntity<ApiResponse<Void>> response = handler.handleMethodNotAllowed(exception);
+
+    assertThat(response.getStatusCode().value()).isEqualTo(405);
+    assertThat(response.getBody().code()).isEqualTo("METHOD_NOT_ALLOWED");
+    assertThat(response.getHeaders().getAllow()).containsExactlyInAnyOrder(HttpMethod.GET, HttpMethod.POST);
   }
 
   @Test

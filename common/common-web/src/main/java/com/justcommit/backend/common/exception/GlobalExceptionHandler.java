@@ -5,6 +5,7 @@ import com.justcommit.backend.common.client.exception.InternalApiResultUnknownEx
 import com.justcommit.backend.common.client.exception.InternalApiUnavailableException;
 import com.justcommit.backend.common.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -73,10 +74,10 @@ public class GlobalExceptionHandler {
         return toResponse(CommonErrorCode.RESOURCE_NOT_FOUND);
     }
 
-    // 지원하지 않는 HTTP 메서드
+    // 지원하지 않는 HTTP 메서드. 쓸 수 있는 메서드는 Allow 헤더로 알려 줌 (405에는 Allow 필수, RFC 9110)
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(HttpRequestMethodNotSupportedException e) {
-        return toResponse(CommonErrorCode.METHOD_NOT_ALLOWED);
+        return toResponse(CommonErrorCode.METHOD_NOT_ALLOWED, e.getHeaders());
     }
 
     // 지원하지 않는 요청 본문 형식 (예: JSON API에 Content-Type: text/plain)
@@ -84,10 +85,7 @@ public class GlobalExceptionHandler {
     // 지원하는 형식을 Accept(PATCH면 Accept-Patch도) 헤더로 알려 줌 (Spring 예외가 만들어 둔 헤더를 그대로 전달)
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException e) {
-        CommonErrorCode errorCode = CommonErrorCode.UNSUPPORTED_MEDIA_TYPE;
-        return ResponseEntity.status(errorCode.getStatus())
-                .headers(e.getHeaders())
-                .body(ApiResponse.error(errorCode));
+        return toResponse(CommonErrorCode.UNSUPPORTED_MEDIA_TYPE, e.getHeaders());
     }
 
     // 클라이언트가 받을 수 있는 형식(Accept)으로 응답할 수 없음 (예: Accept: text/html)
@@ -133,6 +131,13 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ApiResponse<Void>> toResponse(ErrorCode errorCode) {
         return toResponse(errorCode, errorCode.getMessage());
+    }
+
+    // Spring 예외가 만들어 둔 헤더(Allow · Accept 등)를 응답에 그대로 붙일 때
+    private ResponseEntity<ApiResponse<Void>> toResponse(ErrorCode errorCode, HttpHeaders headers) {
+        return ResponseEntity.status(errorCode.getStatus())
+                .headers(headers)
+                .body(ApiResponse.error(errorCode));
     }
 
     private ResponseEntity<ApiResponse<Void>> toResponse(ErrorCode errorCode, String message) {
