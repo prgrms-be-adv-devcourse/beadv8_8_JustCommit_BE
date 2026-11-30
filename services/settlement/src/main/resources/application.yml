@@ -32,6 +32,9 @@ spring:
     serviceclient:
       internal-payment:
         base-url: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+      # 판매자 주문 대사의 정산 대상 판매자 주문 조회 (#659)
+      internal-market:
+        base-url: ${MARKET_SERVICE_URL:http://localhost:8083}
 
 server:
   port: 8085
@@ -43,3 +46,4 @@ internal-api:
   key: ${INTERNAL_API_KEY}
   groups:
     - internal-payment
+    - internal-market
