@@ -1,6 +1,7 @@
 package com.justcommit.backend.settlement.infrastructure.repository;
 
 import com.justcommit.backend.settlement.application.sellerorderreconciliation.DetectedSellerOrderMismatch;
+import com.justcommit.backend.settlement.domain.reconciliation.SellerOrderMismatchType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -26,6 +27,24 @@ public class SellerOrderReconciliationMismatchRepository {
                 """,
                 mismatch.sellerOrderId(), mismatch.type().name(), mismatch.expected(), mismatch.actual(),
                 Timestamp.valueOf(detectedAt));
+        return inserted == 1;
+    }
+
+    // MISSING_SETTLEMENT 전용: 그 판매자 주문의 정산이 아직 없고, 같은 미해결 행도 없을 때만 넣는다.
+    // 정산이 없는지를 INSERT 한 문장 안에서 확인해, 비교와 저장 사이에 생긴 정산을 누락으로 남기지 않는다
+    public boolean insertMissingIfNoSettlement(DetectedSellerOrderMismatch mismatch, LocalDateTime detectedAt) {
+        if (mismatch.type() != SellerOrderMismatchType.MISSING_SETTLEMENT) {
+            throw new IllegalArgumentException("MISSING_SETTLEMENT만 넣습니다: " + mismatch.type());
+        }
+        int inserted = jdbcTemplate.update("""
+                INSERT INTO seller_order_reconciliation_mismatch
+                       (seller_order_id, mismatch_type, expected, actual, detected_at)
+                SELECT ?, ?, ?, ?, ?
+                 WHERE NOT EXISTS (SELECT 1 FROM settlement WHERE seller_order_id = ?)
+                ON CONFLICT (seller_order_id, mismatch_type) WHERE resolved_at IS NULL DO NOTHING
+                """,
+                mismatch.sellerOrderId(), mismatch.type().name(), mismatch.expected(), mismatch.actual(),
+                Timestamp.valueOf(detectedAt), mismatch.sellerOrderId());
         return inserted == 1;
     }
 

@@ -88,9 +88,8 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
     List<SellerOrderSettlement> findSellerOrderSettlementsClosedBetween(@Param("from") LocalDateTime from,
                                                                         @Param("to") LocalDateTime to);
 
-    // 판매자 주문 대사가 MISSING_SETTLEMENT를 기록하기 직전에 그사이 정산이 생긴 판매자 주문을 다시 찾는다
-    @Query("SELECT s.sellerOrderId FROM Settlement s WHERE s.sellerOrderId IN :sellerOrderIds")
-    List<Long> findExistingSellerOrderIds(@Param("sellerOrderIds") Collection<Long> sellerOrderIds);
+    // 판매자 주문 대사가 MISSING_SETTLEMENT를 넣지 않았을 때, 정산이 생겨서인지 실행 로그용으로 나눠 본다
+    boolean existsBySellerOrderId(Long sellerOrderId);
 
     // 정산 대사가 UNREFLECTED_STATUS를 기록하기 직전에 아직 PENDING, FAILED인 정산만 다시 읽는다.
     // FOR SHARE로 잡아 기록하는 트랜잭션 동안 정산 지급이 상태를 바꾸지 못하게 한다
