@@ -1,7 +1,8 @@
 # 외부 API 목록
 
 > 언제 읽나: 외부 API의 경로 · 담당 서비스를 찾을 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-26 · 관련: Miro 20 · 21 · 22, API 명세서(노션)
+> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: Miro 20 · 21 · 22, API 명세서(노션)
+
 
 ## 서비스별 목록
 
@@ -39,7 +40,7 @@
 | POST | `sellers` | 판매자 등록 (`reviewConsentAgreed`=true · `reviewConsentVersion` 필수. 누락 · 미동의 400, 현재 버전이 아니면 409 `REVIEW_CONSENT_VERSION_MISMATCH`) | 로그인 |
 | GET | `sellers/{sellerId}` | 판매자 공개 정보 (닉네임 · 소개글 · 등록일, 숫자 id만) | 공개 |
 | PATCH | `sellers/me/intro` | 소개글 수정 (최대 500자, 빈 문자열은 삭제) | 로그인 (판매자만) |
-| GET | `/oauth2/authorization/kakao` · `/login/oauth2/code/kakao` | 카카오 로그인 (Spring Security 처리, `/api/v1` 아님). 카카오 인증 뒤 로그인 처리에서 난 오류는 HTTP 오류 응답이 아니라 프론트 `/oauth/callback?error={오류 코드}`로 리다이렉트. 회원 잠금 대기 초과 · 발급 시각 조건 미충족은 `error=MEMBER_BUSY` → [인증 규칙](../conventions/auth.md#토큰-폐기). 신규 회원으로 판정됐는데 카카오 이메일이 30일 안에 탈퇴한 이메일이면 가입 토큰 없이 `error=REJOIN_RESTRICTED_EMAIL` → [재가입 제한](../flows/signup-and-replica.md#재가입-제한) | 공개 |
+| GET | `/oauth2/authorization/kakao` · `/login/oauth2/code/kakao` | 카카오 로그인 (Spring Security 처리, `/api/v1` 아님). 카카오 인증 뒤 로그인 처리에서 난 오류는 HTTP 오류 응답이 아니라 프론트 `/oauth/callback?error={오류 코드}`로 리다이렉트. 회원 잠금 대기 초과 · 발급 시각 조건 미충족은 `error=MEMBER_BUSY` → [인증 규칙](../conventions/auth.md#토큰-폐기). 신규 회원으로 판정됐는데 카카오 이메일이 30일 안에 탈퇴한 이메일이면 가입 토큰 없이 `error=REJOIN_RESTRICTED_EMAIL` → [재가입 제한](../flows/signup-and-replica.md#재가입-제한). 카카오 연결 해제 뒤 탈퇴가 보류됐던 회원이 다시 로그인해 복구되면 `/oauth/callback?notice=WITHDRAWAL_HELD`(Refresh 쿠키는 평소와 같음, #616) → [재로그인](../flows/signup-and-replica.md#재로그인) | 공개 |
 | GET · POST | `webhooks/kakao/unlink` | 카카오 연결 해제 웹훅 (`Authorization: KakaoAK {어드민 키}`) → [카카오 연결 해제 웹훅](#카카오-연결-해제-웹훅) | 공개 |
 
 #### 이메일 인증 목적
@@ -137,20 +138,24 @@ Redis 키의 목적 부분은 소문자 하이픈(`signup` · `password-reset` �
 |---|---|---|---|
 | GET | `products` | 목록 · 검색 · 필터. `keyword`가 있으면 OpenSearch(관련도순 기본), 없거나 `sellerId`가 있으면 DB(최신순 기본), `sort` `relevance` · `latest` · `priceAsc` · `priceDesc`. 판매자 상점 조건 `sellerId` · `status`(`ACTIVE` · `PAYMENT_PENDING` · `SOLD_OUT` 중 하나 이상, 여러 개는 `status=ACTIVE&status=PAYMENT_PENDING`, 하나라도 그 밖이면 400 `INVALID_SEARCH_STATUS`), 판매 완료 개수는 `sellerId` + `status=SOLD_OUT`의 `totalElements`. 응답 항목에 `sellerId` → [검색 · 추천](../flows/search-recommend.md) | 공개 |
 | POST | `products` | 등록 | SELLER |
-| GET | `products/{id}` | 상세 | 공개 |
+| GET | `products/{id}` | 상세 (판매자 본인에게는 강제 숨김 `adminHidden` · `adminHiddenReason`도, 남에게는 강제 숨김이면 403 `PRODUCT_ADMIN_HIDDEN`) | 공개 |
 | PUT | `products/{id}` | 수정 | SELLER |
 | DELETE | `products/{id}` | 삭제 | SELLER |
 | PATCH | `products/{id}/hidden` | 숨김 | SELLER |
-| GET | `products/me` · `products/me/counts` | 내 상품 (지금 검수 버전의 표시 상태 `reviewStatus` · 반려 사유 `rejectReason`와 문구 `rejectMessage` · 판정 주체 `decidedBy`, 검수 기록이 없으면 null) · 상태별 개수 (+ 오늘 등록 수 `todayRegistered` / 한도 `dailyRegisterLimit` 20 · 오늘 사진 검수 수 `todayPhotoReviews` / 한도 `dailyPhotoReviewLimit` 30, 세는 기준은 등록 제한 · 하루 사진 검수 제한과 같음) | SELLER |
+| GET | `products/me` · `products/me/counts` | 내 상품 (지금 검수 버전의 표시 상태 `reviewStatus` · 반려 사유 `rejectReason`와 문구 `rejectMessage` · 판정 주체 `decidedBy`, 검수 기록이 없으면 null, 관리자 강제 숨김 `adminHidden` · 사유 `adminHiddenReason`) · 상태별 개수 (+ 오늘 등록 수 `todayRegistered` / 한도 `dailyRegisterLimit` 20 · 오늘 사진 검수 수 `todayPhotoReviews` / 한도 `dailyPhotoReviewLimit` 30, 세는 기준은 등록 제한 · 하루 사진 검수 제한과 같음) | SELLER |
 | POST | `products/images/uploadUrls` | 사진 Presigned URL. jpg · png · webp, 7.5MB 이하 (아니면 400 `INVALID_IMAGE_FILE`) | SELLER |
 | GET | `products/{id}/imageReviews` | 내 상품 검수 기록 (상태 · 반려 사유 · 관리자 확인 기한 `expiresAt` · 남은 재검수 횟수 · 이의 신청 · 재요청 가능 여부) | SELLER |
 | POST | `products/{id}/imageReviews` | 기한 초과(`REVIEW_EXPIRED`) 상품 같은 내용으로 다시 검수 요청 | SELLER |
 | POST | `products/{id}/appeals` | 자동 반려 이의 신청 (`memo` 필수, 200자). 409 `APPEAL_NOT_ALLOWED` · `APPEAL_ALREADY_USED` · `REVIEW_PENDING_LIMIT_EXCEEDED` | SELLER |
 | GET | `species` · `species/{id}` | 품종 목록 · 상세 (학명 · 별칭). 목록은 품종명 가나다순(한국어 정렬 규칙 `ko-x-icu`), 「기타」는 맨 뒤 | 공개 |
 | GET | `admin/imageReviews?status=MANUAL&page&size` | 관리자 확인 대기 목록, 오래된 순 (사진 · 엔진 결과 · 판매자 품종 · 판매자 닉네임 `sellerNickname`(회원 복제본, 없으면 「알 수 없는 회원」) · 가격 `price` · 검수 요청 시각 `requestedAt` · 관리자 확인 사유 · 기한 `expiresAt` · 12시간 지연 `delayed`) | ADMIN |
+| GET | `admin/products?keyword&sellerId&status&adminHidden&page&size` | 관리자 상품 목록 (#623): 삭제 제외 전체 상품(숨긴 상품 포함), 최신 등록 순, 기본 20 · 최대 50. `keyword`는 제목 포함. 응답 `productId` · `title` · `price` · `thumbnailUrl` · `speciesName` · `status` · `sellerId` · `sellerNickname`(회원 복제본, 없으면 「알 수 없는 회원」) · `hidden`(판매자 숨김) · `adminHidden` · `adminHiddenReason` · `adminHiddenAt` · `createdAt` | ADMIN |
+| PATCH | `admin/products/{id}/hidden` | 강제 숨김 · 해제 (#623): `{hidden, reason}`. 숨김은 `reason` 필수(1~200자, 판매자에게 보임, 아니면 400 `INVALID_ADMIN_HIDE_REASON`), 숨기면 판매자 알림. 판매자 숨김은 건드리지 않음. 사유 검증이 먼저라 사유가 틀리면 상품 상태와 상관없이 400이고, 아래는 사유를 통과한 요청에만: 이미 같은 상태면 그대로 200, 삭제 상품 409 `PRODUCT_NOT_HIDEABLE`. 없는 상품 404 → [product 정책](../services/product.md#정책) | ADMIN |
 | PATCH | `admin/imageReviews/{id}` | 관리자 처리 `decision`(`APPROVED` · `REJECTED`) · `rejectReason` · `memo`(`OTHER`면 필수 200자, 다른 사유 · 통과면 저장하지 않음). 409 `REVIEW_ALREADY_PROCESSED` · `REVIEW_OUTDATED`, 400 `INVALID_REJECT_REASON` | ADMIN |
-| POST | `admin/products/searchIndex` | 상품 전체 색인: DB의 모든 상품을 OpenSearch에 다시 씀(삭제 상품은 문서 삭제). 응답 `indexed` · `deleted` · `skipped`(같거나 더 새 버전이 이미 있음) · `failed`, 여러 번 실행해도 결과가 같음. 재색인 중이면 409 `SEARCH_INDEXING_IN_PROGRESS` → [검색 · 추천](../flows/search-recommend.md) | ADMIN |
-| POST | `admin/products/searchIndex/rebuilds` | 상품 검색 무중단 재색인: 지금 매핑으로 `products_v{n+1}`을 채운 뒤 alias를 옮기고 옛 인덱스 삭제(그동안 검색은 옛 인덱스로 응답). 응답 `previousIndex` · `currentIndex` · `filled` · `caughtUp`(전체 색인과 같은 모양) · `previousDeleted`. 채우다 실패하면 새 인덱스를 지우고 500, 따라잡기 색인에 실패한 건이 있으면 옛 인덱스를 남김(`previousDeleted=false`), 전체 색인 · 재색인이 진행 중이면 409 `SEARCH_INDEXING_IN_PROGRESS` → [검색 · 추천](../flows/search-recommend.md) | ADMIN |
+| POST | `admin/products/searchIndex` | 상품 전체 색인: DB의 모든 상품을 OpenSearch에 다시 씀(삭제 상품은 문서 삭제). 응답 `indexed` · `deleted` · `skipped`(같거나 더 새 버전이 이미 있음) · `failed`, 여러 번 실행해도 결과가 같음. 끝날 때까지 기다렸다 응답하고 작업 기록(`REINDEX_ALL`)도 남김. 어느 서버에서든 전체 색인 · 재색인이 진행 중이면 409 `SEARCH_INDEXING_IN_PROGRESS` → [검색 · 추천](../flows/search-recommend.md) | ADMIN |
+| POST | `admin/products/searchIndex/rebuilds` | 상품 검색 무중단 재색인 요청: 작업을 등록하고 바로 `202` + `Location: …/searchIndex/jobs/{jobId}`, 응답은 작업 조회와 같은 모양(`phase=QUEUED`). 재색인은 별도 실행자에서 `products_v{n+1}_j{작업 ID}`를 채운 뒤 alias를 옮기고 옛 인덱스 삭제(그동안 검색은 옛 인덱스로 응답). 어느 서버에서든 전체 색인 · 재색인이 진행 중이면 409 `SEARCH_INDEXING_IN_PROGRESS` → [검색 · 추천](../flows/search-recommend.md) | ADMIN |
+| GET | `admin/products/searchIndex/jobs/{jobId}` | 색인 작업 진행 상태: `type`(`REINDEX_ALL` · `REBUILD`) · `phase`(`QUEUED` · `FILLING` · `SWITCHING_ALIAS` · `CATCHING_UP` · `CLEANING_UP` · `COMPLETED` · `FAILED`) · `failedPhase` · `failureReason` · `worker` · `previousIndex` · `nextIndex` · `totalCount`(시작할 때 상품 수) · `processed` · `skipped` · `failed`(채우기) · `caughtUp`(따라잡기 `processed` · `skipped` · `failed`, 재색인만) · `previousDeleted` · `requestedAt` · `startedAt` · `heartbeatAt` · `finishedAt`. 없으면 404 `SEARCH_INDEX_JOB_NOT_FOUND` | ADMIN |
+| GET | `admin/products/searchIndex/jobs` | 최근 색인 작업 10개(최신순, 항목은 위와 같음). 409를 받았을 때 진행 중인 작업(`finishedAt` 없음) 찾기 | ADMIN |
 
 ### market
 
@@ -190,6 +195,7 @@ Redis 키의 목적 부분은 소문자 하이픈(`signup` · `password-reset` �
 |---|---|---|---|
 | GET | `speciesSearches` | 품종 의미 검색. `query`(2 ~ 100자) · `size`(1 ~ 10, 기본 5). 응답 `data.items[{speciesId, name, similarity, productIds}]`(유사도 순, 상품은 판매 중 최신 3개), 결과가 없으면 빈 목록. 400 `INVALID_SEARCH_QUERY` · `INVALID_SEARCH_SIZE`, 503 `SEMANTIC_SEARCH_UNAVAILABLE`, 429 요청 수 제한 → [검색 · 추천](../flows/search-recommend.md#의미-검색) | 공개 |
 | POST | `chatbot/messages` | 🟨 챗봇 (#297). 요청 `{conversationId?, message}`(1~300자, conversationId가 없으면 새 대화). 응답 `conversationId` · `answer` · `answerGenerated`(false면 고정 문장) · `products[{productId, title, price, thumbnailUrl, speciesId, speciesName}]`(판매 중만) · `species[{speciesId, name}]`(근거). 다른 회원 대화 403 `CONVERSATION_FORBIDDEN`, 없는 대화 404 `CONVERSATION_NOT_FOUND`, 질문 임베딩 실패 503 `CHATBOT_UNAVAILABLE`, 회원당 요청 수 제한 429 → [검색 · 추천](../flows/search-recommend.md#의미-검색) | 로그인 |
+| POST | `chatbot/messages/stream` | 🟨 챗봇 답변 스트리밍 (#635, SSE). 요청은 `chatbot/messages`와 같음. 검색 전 오류(400 · 401 · 403 · 404 · 503 · 429)는 같은 ApiResponse 에러 응답(`Accept: text/event-stream`만 보내도 JSON). 성공은 200 `text/event-stream`, 이벤트 순서 `products` 1번 → `delta` 0번 이상 → `done` 1번(서버 오류면 `done` 대신 `error`). data는 모두 JSON: `products` `{products[], species[]}`(검색이 끝나자마자, 질문과 맞는 상품만 · 없으면 빈 목록) · `delta` `{text}`(답변 조각, 이어 붙여 표시) · `done` `{conversationId, messageId, answer, answerGenerated, products[], species[]}`(저장 뒤, `chatbot/messages` 응답 + 답변 메시지 ID. 화면은 글을 `answer`로, 카드를 `products`로 바꿔 씀: 답변 생성이 실패하면 조각 뒤라도 고정 문장, 답변에 나온 대안 상품 카드는 여기서만 옴) · `error` `{code, message}`(저장 실패 등, `CHATBOT_UNAVAILABLE`. 대화에 남지 않으므로 화면은 이미 보인 조각을 지우고 다시 질문하라고 안내). 조각이 없는 동안 연결 확인용 SSE 주석 줄(`: ping`)이 올 수 있으니 `:`로 시작하는 줄은 무시. 카드 · 품종 칸은 `chatbot/messages`와 같음 → [검색 · 추천](../flows/search-recommend.md#의미-검색) | 로그인 |
 
 ### payment · settlement · notification
 

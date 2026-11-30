@@ -1,0 +1,35 @@
+{
+  "start": "2026-11-29T01:18:40+09:00",
+  "end": "2026-11-29T01:24:41+09:00",
+  "results": {
+    "species": {
+      "counts": {
+        "embedding": 54.15,
+        "product_lookup": 54.15,
+        "total": 54.15,
+        "vector_search": 54.15
+      },
+      "p50": {
+        "vector_search": 0.0713031679375,
+        "embedding": 0.003159308987070112,
+        "product_lookup": 0.002518937385217396,
+        "total": 0.10078351321807877
+      },
+      "p95": {
+        "embedding": 0.19789899638124536,
+        "product_lookup": 0.004785981031913052,
+        "total": 0.22255367979374846,
+        "vector_search": 0.1306226093392857
+      },
+      "fail_counts": {},
+      "fail_p95": {},
+      "http_p50": 0.10447171081205252,
+      "http_p95": 0.24263823838124537,
+      "slowest": "embedding"
+    },
+    "embedding_cache": {
+      "hit": 43.977180000000004,
+      "miss": 7.220000000000001
+    }
+  }
+}

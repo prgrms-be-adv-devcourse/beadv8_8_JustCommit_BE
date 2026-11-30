@@ -11,7 +11,17 @@ import com.justcommit.backend.product.product.infrastructure.ProductRepository;
 import com.justcommit.backend.product.product.presentation.dto.ProductSearchRequest;
 import com.justcommit.backend.product.product.presentation.dto.ProductSearchResponse;
 import com.justcommit.backend.product.search.application.ProductIndexService;
+import com.justcommit.backend.product.search.application.IndexProgress;
+import com.justcommit.backend.product.search.application.ProductIndexService.ConsistencyResult;
 import com.justcommit.backend.product.search.application.ProductIndexService.RebuildResult;
+import com.justcommit.backend.product.search.application.ProductSearchIndex;
+import com.justcommit.backend.product.search.application.SearchIndexJobService;
+import com.justcommit.backend.product.search.application.SearchIndexJobStatus;
+import com.justcommit.backend.product.search.application.SearchIndexJobTracker;
+import com.justcommit.backend.product.search.domain.SearchIndexJobPhase;
+import com.justcommit.backend.product.search.domain.SearchIndexJobType;
+import com.justcommit.backend.product.search.infrastructure.SearchIndexJobConfig;
+import com.justcommit.backend.product.search.infrastructure.SearchIndexJobRepository;
 import com.justcommit.backend.product.search.application.ProductKeywordSearch;
 import com.justcommit.backend.product.search.application.ProductSearchMetrics;
 import com.justcommit.backend.product.search.application.ProductSearchMetrics.Stage;
@@ -32,6 +42,7 @@ import java.math.BigDecimal;
 import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -81,7 +92,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaAuditingConfig.class, ClockConfig.class, ProductIndexService.class, OpenSearchProductIndex.class,
-        ProductIndexAdmin.class,
+        ProductIndexAdmin.class, SearchIndexJobService.class, SearchIndexJobTracker.class, SearchIndexJobConfig.class,
         OpenSearchProductSearch.class, ProductSearchService.class, ProductSearchMetrics.class,
         ProductSearchIntegrationTest.Config.class})
 @Testcontainers(disabledWithoutDocker = true)
@@ -147,6 +158,9 @@ class ProductSearchIntegrationTest {
     @Autowired OpenSearchClient client;
     @Autowired ProductSearchService searchService;
     @Autowired ProductIndexService indexService;
+    @Autowired ProductSearchIndex searchIndex;
+    @Autowired SearchIndexJobService jobService;
+    @Autowired SearchIndexJobRepository jobRepository;
     @Autowired ProductRepository productRepository;
     @Autowired SpeciesRepository speciesRepository;
     @Autowired JdbcTemplate jdbc;
@@ -155,6 +169,7 @@ class ProductSearchIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        jobRepository.deleteAllInBatch();
         jdbc.update("delete from product_image");
         productRepository.deleteAllInBatch();
     }
@@ -434,6 +449,104 @@ class ProductSearchIntegrationTest {
         // 재색인 뒤에도 이벤트 · 전체 색인 쓰기와 검색이 그대로 (alias로 읽고 씀)
         assertThat(ids(search("몬스테라 재색인"))).containsExactly(target.getId());
         assertThat(indexService.rebuild().currentIndex()).isEqualTo("products_v3");
+    }
+
+    @Test
+    @DisplayName("[#563 완료 기준 1] 재색인 요청은 바로 QUEUED로 응답하고, 별도 실행자에서 COMPLETED까지 가며 진행 상태를 조회할 수 있음")
+    void asyncRebuildWithStatus() throws Exception {
+        Product target = save(MONSTERA_ID, SELLER_ID, "몬스테라 비동기 재색인", "설명", ProductStatus.ACTIVE);
+        save(SANSEVIERIA_ID, SELLER_ID, "산세베리아", "설명", ProductStatus.DELETED);
+        index();
+
+        SearchIndexJobStatus accepted = jobService.requestRebuild();
+        assertThat(accepted.phase()).isIn(SearchIndexJobPhase.QUEUED, SearchIndexJobPhase.FILLING);
+
+        SearchIndexJobStatus done = accepted;
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!done.phase().isFinished() && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+            done = jobService.status(accepted.jobId());
+        }
+        assertThat(done.phase()).isEqualTo(SearchIndexJobPhase.COMPLETED);
+        assertThat(done.previousIndex()).isEqualTo(INDEX_V1);
+        // 작업으로 실행한 재색인은 새 인덱스 이름에 작업 ID가 붙음
+        String nextIndex = INDEX_V2 + "_j" + accepted.jobId();
+        assertThat(done.nextIndex()).isEqualTo(nextIndex);
+        assertThat(done.totalCount()).isEqualTo(2);
+        assertThat(done.processed()).isEqualTo(2);
+        assertThat(done.failed()).isZero();
+        assertThat(done.caughtUp().skipped()).isEqualTo(2);
+        assertThat(done.previousDeleted()).isTrue();
+        assertThat(client.indices().getAlias(request -> request.name(ProductIndexInitializer.ALIAS)).result())
+                .containsOnlyKeys(nextIndex);
+        assertThat(ids(search("몬스테라 비동기"))).containsExactly(target.getId());
+    }
+
+    @Test
+    @DisplayName("[#563] 실패한 재색인이 남긴 인덱스(products_v2)가 있으면 그 이름을 다시 쓰지 않고 products_v3을 만듦")
+    void rebuildSkipsLeftoverIndexName() throws Exception {
+        Product target = save(MONSTERA_ID, SELLER_ID, "몬스테라 남은 인덱스", "설명", ProductStatus.ACTIVE);
+        index();
+        // 늦게 깨어난 실행의 bulk가 지워진 새 인덱스를 매핑 없이 다시 만든 상황
+        client.indices().create(request -> request.index(INDEX_V2));
+
+        RebuildResult result = indexService.rebuild();
+
+        assertThat(result.currentIndex()).isEqualTo("products_v3");
+        assertThat(client.indices().getAlias(request -> request.name(ProductIndexInitializer.ALIAS)).result())
+                .containsOnlyKeys("products_v3");
+        // 남은 인덱스는 그대로 (직접 지움)
+        assertThat(client.indices().exists(request -> request.index(INDEX_V2)).value()).isTrue();
+        assertThat(ids(search("몬스테라 남은"))).containsExactly(target.getId());
+    }
+
+    @Test
+    @DisplayName("[#637 완료 기준 1] 인덱스에서 문서를 지우거나 옛 값으로 두거나 DB에 없는 문서를 넣어 두면, 정합성 점검 뒤 DB와 같아짐")
+    void consistencyCheckRepairsIndex() throws IOException {
+        Product stale = save(SCINDAPSUS_ID, SELLER_ID, "스킨답서스 옛 제목", "설명", ProductStatus.ACTIVE);
+        Product deleted = save(SANSEVIERIA_ID, SELLER_ID, "산세베리아 지운 상품", "설명", ProductStatus.ACTIVE);
+        save(MONSTERA_ID, SELLER_ID, "몬스테라 맞는 문서", "설명", ProductStatus.ACTIVE);
+        Product orphan = save(MONSTERA_ID, SELLER_ID, "몬스테라 DB에서 사라진 상품", "설명", ProductStatus.ACTIVE);
+        index();
+        // 이벤트 색인이 빠진 상황: 색인 뒤 등록 · DB만 수정 · DB만 삭제, DB에 없는 상품의 문서.
+        // (문서를 직접 지우면 삭제 표시가 1분 동안 더 큰 버전으로 남아 다시 색인이 건너뛰어져, 빠진 문서는 색인 뒤 등록으로 만듦)
+        Product missing = save(MONSTERA_ID, SELLER_ID, "몬스테라 빠진 문서", "설명", ProductStatus.ACTIVE);
+        change(stale, product -> ReflectionTestUtils.setField(product, "title", "스킨답서스 새 제목"));
+        change(deleted, Product::delete);
+        // 상품 행은 지우지 않지만, 상품 DB를 비우고 다시 시작한 경우처럼 문서만 남은 상황
+        jdbc.update("delete from product_image where product_id = ?", orphan.getId());
+        jdbc.update("delete from product where id = ?", orphan.getId());
+
+        ConsistencyResult result = indexService.checkConsistency(IndexProgress.NONE);
+        client.indices().refresh(request -> request.index(ProductIndexInitializer.ALIAS));
+
+        assertThat(result).isEqualTo(new ConsistencyResult(4, 2, 1, 1, 0, 0));
+        assertThat(result.repaired()).isEqualTo(4);
+        assertThat(ids(search("몬스테라 빠진"))).containsExactly(missing.getId());
+        assertThat(ids(search("스킨답서스 새 제목"))).containsExactly(stale.getId());
+        assertThat(ids(search("산세베리아"))).isEmpty();
+        assertThat(searchIndex.versions(List.of(deleted.getId(), orphan.getId()))).isEmpty();
+        // 다시 돌리면 고칠 것이 없음
+        assertThat(indexService.checkConsistency(IndexProgress.NONE).repaired()).isZero();
+    }
+
+    @Test
+    @DisplayName("[#637] 정합성 점검 작업은 실행자에서 COMPLETED까지 가고, 비교한 상품 수가 남음")
+    void consistencyCheckJob() throws Exception {
+        save(MONSTERA_ID, SELLER_ID, "몬스테라 점검 작업", "설명", ProductStatus.ACTIVE);
+        index();
+
+        SearchIndexJobStatus done = jobService.requestConsistencyCheck(LocalDateTime.of(2026, 11, 27, 4, 0));
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!done.phase().isFinished() && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+            done = jobService.status(done.jobId());
+        }
+
+        assertThat(done.type()).isEqualTo(SearchIndexJobType.CONSISTENCY_CHECK);
+        assertThat(done.phase()).isEqualTo(SearchIndexJobPhase.COMPLETED);
+        assertThat(done.processed()).isEqualTo(1);
+        assertThat(done.skipped()).isEqualTo(1);
     }
 
     private Product save(Long speciesId, Long sellerId, String title, String description, ProductStatus status) {

@@ -71,7 +71,7 @@ class SpeciesSearchIntegrationTest {
         final AtomicInteger calls = new AtomicInteger();
 
         @Override
-        public float[] embed(String query) {
+        public float[] embed(String query, String cacheScope) {
             calls.incrementAndGet();
             if (query.equals(FAIL)) {
                 throw new QueryEmbeddingException("시간 초과", new RuntimeException("timeout"));
@@ -128,6 +128,18 @@ class SpeciesSearchIntegrationTest {
         // 판매 중 상품이 없는 품종도 품종은 보여 준다 (결제 대기는 판매 중이 아님)
         assertThat(productIds(items.get(1))).isEmpty();
         assertThat(productIds(items.get(2))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("[#612] 문장에 품종 이름이 있으면 유사도가 낮아도(최소 유사도 미만) 그 품종이 1순위, 나머지는 유사도 순")
+    void speciesNameInQueryComesFirst() throws Exception {
+        // 스킨답서스(111)는 질의 벡터와 유사도 0 → 이름이 없으면 결과에 없음
+        JsonNode items = json.readTree(search("스킨답서스 키우기 쉬워?", 3).body()).get("data").get("items");
+
+        assertThat(items.valueStream().map(i -> i.get("speciesId").asInt()).toList()).containsExactly(111, 93, 14);
+        assertThat(items.get(0).get("similarity").asDouble()).isEqualTo(0.0);
+        assertThat(productIds(items.get(0))).containsExactly(4001L);
+        assertThat(embedder.calls.get()).isEqualTo(1);
     }
 
     @Test
@@ -222,6 +234,17 @@ class SpeciesSearchIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"cartProductIds\":[5001],\"size\":5}"))
                 .build();
         assertThat(http.send(recommend, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("[#612] 이름이 맞은 품종이 size보다 많으면 긴 이름이 맞은 품종이 남는다 (유사도가 낮아도, LIMIT 전에 정렬)")
+    void longerMatchedNameSurvivesLimit() throws Exception {
+        // 몬스테라(4자, 유사도 0.707) · 스킨답서스(5자, 유사도 0) 둘 다 이름 일치
+        JsonNode one = json.readTree(search("몬스테라와 스킨답서스 비교", 1).body()).get("data").get("items");
+        assertThat(one.valueStream().map(i -> i.get("speciesId").asInt()).toList()).containsExactly(111);
+
+        JsonNode two = json.readTree(search("몬스테라와 스킨답서스 비교", 2).body()).get("data").get("items");
+        assertThat(two.valueStream().map(i -> i.get("speciesId").asInt()).toList()).containsExactly(111, 62);
     }
 
     private HttpResponse<String> search(String query, int size) throws Exception {

@@ -2,7 +2,7 @@
 
 > 언제 읽나: 외부 호출이나 서비스 간 호출의 실패 처리를 정할 때
 
-> 상태: ✅ 확정 · 마지막 수정 2026-11-21 · 관련: Miro 14, 노션 기획안 「장애 처리」
+> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: Miro 14, 노션 기획안 「장애 처리」
 
 ## 공통값
 
@@ -11,20 +11,20 @@
 | 라이브러리 | Resilience4j는 쓰지 않음 → [ADR 0011](../decisions/0011-no-circuit-breaker.md). 타임아웃은 HTTP 클라이언트 설정, 재시도는 `common-web` 그룹 설정기 |
 | 내부 호출 `internal` | 연결 1초 · 응답 3초 |
 | 재시도 | 연결 실패만 0.2초 쉬고 1번 (요청이 도착하지 않아 다시 보내도 안전). 503 · 응답 타임아웃 · 4xx는 재시도 안 함 |
-| Gateway 기본 | 연결 1초 · 응답 10초, 재시도 없음 (POST 중복 방지) |
-| Gateway 실패 응답 | 연결 불가 503(다시 시도 안전) · 응답 타임아웃 504(결과 불명, 프론트가 상태 조회) · 응답 중 끊김 502 · 그 밖의 에러 500 + 로그 · 경로 없음 404. 모두 `ApiResponse` (`GatewayExceptionHandler`) |
+| Gateway 기본 | 연결 1초 · 응답 10초, 재시도 없음 (POST 중복 방지). 연결 풀은 서비스 주소마다 · 파드마다 100개, 자리 대기 1초 (#661) |
+| Gateway 실패 응답 | 연결 불가 · 연결 풀 자리 대기 1초 초과 503(요청이 서비스에 안 감, 다시 시도 안전) · 응답 타임아웃 504(결과 불명, 프론트가 상태 조회) · 응답 중 끊김 502 · 그 밖의 에러 500 + 로그 · 경로 없음 404. 모두 `ApiResponse` (`GatewayExceptionHandler`) |
 | 업무 재시도 | 호출 한 번 안의 재시도가 끝난 뒤 「나중에 다시 하기」는 스케줄러가 맡음 → [스케줄러](../reference/schedulers.md) |
 
 ## 호출별 값
 
 | 대상 | 연결 / 응답 | 재시도 | 실패하면 |
 |---|---|---|---|
-| Gateway → 각 서비스 | 1초 / 10초 | 없음 | 죽은 파드는 K3s가 분배에서 뺌, 모두 죽으면 연결 거절 → 503 |
+| Gateway → 각 서비스 | 1초 / 10초, 연결 풀 100 · 자리 대기 1초 | 없음 | 죽은 파드는 K3s가 분배에서 뺌, 모두 죽으면 연결 거절 → 503. 서비스가 느려 풀이 차면 1초 뒤 503 (붙잡힌 요청이 쌓여 Gateway가 OOMKilled되지 않게, #661) |
 | Gateway → 충전 승인 | 1초 / 65초 | 없음 | – |
 | Gateway → 회원 탈퇴 (`POST users/me/withdrawal`) | 1초 / 20초 | 없음 | 504는 탈퇴 결과 불명 → 자동 재요청 안 함 (#407) |
 | Gateway → SSE | 타임아웃 끔 | 없음 | – |
 | Gateway → 택배 웹훅 | – / 5초 | 없음 | – |
-| Gateway → ai 챗봇 (`/api/v1/chatbot/**`) | 1초 / 20초 | 없음 | 504 (질문 · 답변 저장 여부 불명, 프론트는 같은 질문을 다시 보내도 됨) |
+| Gateway → ai 챗봇 (`/api/v1/chatbot/**`) | 1초 / 20초 | 없음 | 504 (질문 · 답변 저장 여부 불명, 프론트는 같은 질문을 다시 보내도 됨). 응답 제한은 응답 헤더가 올 때까지만 잼(SCG `NettyRoutingFilter`): 🟨 스트리밍(`messages/stream`)은 검색이 끝나면 헤더를 보내므로 그 뒤 답변 시간은 아래 ai 스트림 제한이 정함 |
 | Gateway → Redis (토큰 폐기 확인) | 명령 1초 | 없음 | Fail-closed: 503 (확인 못 한 토큰은 통과시키지 않음) |
 | Gateway → Redis (요청 수 제한) | 명령 1초 | 없음 | SCG 기본대로 통과 (제한 없이 진행) |
 | 내부 REST (기본) | 1초 / 3초 | 연결 실패만 1회 | 조회는 fallback, 돈 · 상태는 결과 불명 처리 |
@@ -39,7 +39,9 @@
 | ai → OpenAI 임베딩 (품종 의미 검색 · 🟨 챗봇 질문) | 3초(연결 포함 전체, `custom.species-search.timeout`) | 없음 (Spring AI 기본 3회를 끔) | 품종 의미 검색 503 `SEMANTIC_SEARCH_UNAVAILABLE`, 챗봇 503 `CHATBOT_UNAVAILABLE`. 검색용 모델(`QueryEmbedder`)을 따로 만들어 추천 · 재임베딩과 설정을 나눔 |
 | 🟨 ai → OpenAI 임베딩 (상품 문서, 상품 이벤트) | Spring AI 기본 (따로 설정 안 함) | Spring AI 기본 3회 | 1 · 2 · 4초 Kafka 재시도 후 DLT. 스냅샷은 저장됨, `target=PRODUCT` 재임베딩으로 맞춤 |
 | ai → OpenAI 임베딩 (재임베딩 운영 API) | ⬜ 미정 (따로 설정 안 함) | ⬜ 미정 | ⬜ 미정 |
-| 🟨 ai → Claude Haiku (챗봇 답변) | 10초 | 없음 | 200 고정 문장 + 상품 카드 (`answerGenerated=false`). 최악 임베딩 3초 + Haiku 10초로 Gateway 20초 안 |
+| 🟨 ai 챗봇 품종 검색 (DB, 상품 검색과 동시에) | 2초(검색 시작부터, `custom.chatbot.species-search-timeout`, #636) | 없음 | 품종 검색 실패와 같은 응답(예외 그대로). 상품 검색이 실패하면 품종 검색을 기다리지 않고 상품 검색 오류로 바로 응답. 넘긴 쿼리는 DB에서 끝까지 돔 |
+| 🟨 ai → Claude Haiku (챗봇 답변) | 10초 | 없음 | 200 고정 문장 + 상품 카드 (`answerGenerated=false`). 최악 임베딩 3초 + 품종 검색 2초 + Haiku 10초로 Gateway 20초 안 |
+| 🟨 ai → Claude Haiku (챗봇 스트리밍 답변, #635) | 15초 (`custom.chatbot.anthropic.stream-timeout`) | 없음 | `done` 이벤트로 고정 문장 + 상품 카드. SSE 응답 전체는 30초(`custom.chatbot.stream.timeout`)에 끝내고, 그 뒤 조각을 못 보내면 생성을 멈추고 저장하지 않음 |
 | payment → 토스페이먼츠 | 3초 / 60초 | 없음 | 결과 불명 → `PENDING` 유지, 결제 조회로 `APPROVED`, `FAILED`, `REVIEW_REQUIRED` 중 하나로 확정 → [스케줄러 표](../reference/schedulers.md) |
 | market → 모의 택배사 | 3초 / 5초 | 10초 큐 + 건별 백오프 10초 → 30초 → 1분 고정, **포기 없음** | 배송 `READY` · `CANCEL_PENDING` 유지. 서킷 없음 |
 | market → 모의 택배사 (배송 조회) | 1초 / 2초 | 없음 | 남은 거리 · 지점 · 세부 단계만 null, 응답은 200 (DB 트랜잭션 밖에서 호출). 서킷 없음 |

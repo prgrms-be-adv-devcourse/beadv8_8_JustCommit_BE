@@ -41,9 +41,14 @@ dependencies {
     // 임베딩: OpenAI 임베딩 모델 자동 설정. 벡터 저장소는 품종 · 상품을 나눠 쓰려고 starter 대신 라이브러리만 넣고 빈은 직접 등록한다 (#292)
     implementation 'org.springframework.ai:spring-ai-starter-model-openai'
     implementation 'org.springframework.ai:spring-ai-pgvector-store'
+    // 질의 벡터를 vector 타입 파라미터로 넘김 (#698). 위 라이브러리가 가져오지만 코드가 직접 쓰므로 따로 적는다
+    implementation 'com.pgvector:pgvector:0.1.6'
 
     // 챗봇 답변 생성: Claude Haiku (product 사진 검수와 같은 SDK · 버전, ADR 0031)
     implementation 'com.anthropic:anthropic-java:3.3.0'
+
+    // 질문 임베딩 캐시 (#636). 버전은 Spring Boot BOM
+    implementation 'com.github.ben-manes.caffeine:caffeine'
 
     compileOnly 'org.projectlombok:lombok'
     annotationProcessor 'org.projectlombok:lombok'

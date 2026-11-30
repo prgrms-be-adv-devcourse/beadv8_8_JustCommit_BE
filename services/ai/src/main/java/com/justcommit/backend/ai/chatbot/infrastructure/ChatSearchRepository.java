@@ -1,6 +1,7 @@
 package com.justcommit.backend.ai.chatbot.infrastructure;
 
 import com.justcommit.backend.ai.chatbot.application.ChatSearchResult.ProductHit;
+import com.pgvector.PGvector;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -22,24 +23,25 @@ public class ChatSearchRepository {
     /**
      * 판매 중(ACTIVE · 숨김 아님) 상품만. 판매 완료 · 숨김 · 삭제는 product_snapshot과 조인해 거르므로,
      * 상태만 바뀐 상품도 벡터를 다시 만들지 않고 바로 빠진다. 유사도가 minSimilarity보다 낮으면 뺀다.
+     * 질의 벡터는 vector 타입 파라미터(PGvector)로 넘긴다 (#698, SpeciesSearchQueryRepository와 같은 이유)
      */
     public List<ProductHit> findProducts(float[] queryVector, int limit, double minSimilarity) {
         return jdbcClient.sql("""
                         SELECT * FROM (
                             SELECT s.product_id, s.species_id, p.name AS species_name, s.title, s.price,
                                    s.thumbnail_url, v.content AS document,
-                                   1 - (v.embedding <=> CAST(:q AS vector)) AS similarity
+                                   1 - (v.embedding <=> :q) AS similarity
                             FROM product_vector_store v
                             JOIN product_snapshot s ON s.product_id = v.id
                             LEFT JOIN species_profile p ON p.species_id = s.species_id
                             WHERE s.status = 'ACTIVE' AND NOT s.hidden
-                            ORDER BY v.embedding <=> CAST(:q AS vector)
+                            ORDER BY v.embedding <=> :q
                             LIMIT :limit
                         ) nearest
                         WHERE similarity >= :minSimilarity
                         ORDER BY similarity DESC
                         """)
-                .param("q", toVectorLiteral(queryVector))
+                .param("q", new PGvector(queryVector))
                 .param("limit", limit)
                 .param("minSimilarity", minSimilarity)
                 .query(ProductHit.class)
@@ -59,17 +61,5 @@ public class ChatSearchRepository {
                 .query((rs, rowNum) -> Map.entry(rs.getInt("id"), rs.getString("content")))
                 .list().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-    }
-
-    // pgvector 문자열 형식 "[0.1,0.2,...]"
-    private static String toVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 10).append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
-        }
-        return sb.append(']').toString();
     }
 }
