@@ -407,6 +407,23 @@ class ImageReviewServiceIntegrationTest {
     }
 
     @Test
+    @DisplayName("#704 2차 확인이 검수 시간 상한을 넘겨 돌아오면 판매자 품종을 지지해도 관리자 확인 그대로")
+    void secondOpinionAfterDeadlineKeepsManual() {
+        identifyAs("Pachira aquatica", 0.9);
+        given(secondOpinionIdentifier.isConfigured()).willReturn(true);
+        given(secondOpinionIdentifier.identify(anyList())).willAnswer(invocation -> {
+            clock.advance(ImageReviewService.REVIEW_TIME_BUDGET.plusSeconds(1));   // 호출 중에 상한을 넘김
+            return List.of(new SecondOpinionCandidate("Monstera deliciosa", 0.62));
+        });
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertManual(product, ManualReason.SPECIES_MISMATCH, "Pachira aquatica");
+        assertThat(reviewOf(product, 0).getNextRetryAt()).isNull();
+    }
+
+    @Test
     @DisplayName("#704 품종이 맞으면 2차 확인을 부르지 않음")
     void secondOpinionOnlyOnMismatch() {
         identifyAs(MONSTERA, 0.95);

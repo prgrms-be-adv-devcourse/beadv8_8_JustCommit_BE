@@ -376,7 +376,13 @@ public class ImageReviewService implements ReviewRequester {
             return null;
         }
         try {
-            return identifier.identify(images);
+            List<SecondOpinionCandidate> candidates = identifier.identify(images);
+            // 상한 직전에 시작한 호출이 상한을 넘겨 돌아오면 결과를 쓰지 않음 (늦은 결과로 자동 통과시키지 않음)
+            if (clock.instant().isAfter(deadline)) {
+                log.warn("품종 불일치 2차 확인이 검수 시간 상한 뒤에 끝나 관리자 확인 그대로: productId={}", productId);
+                return null;
+            }
+            return candidates;
         } catch (RuntimeException e) {
             log.warn("품종 불일치 2차 확인 실패, 관리자 확인 그대로: productId={}, error={}", productId, e.getMessage());
             return null;
