@@ -1,6 +1,7 @@
 package com.justcommit.backend.settlement.infrastructure.repository;
 
 import com.justcommit.backend.settlement.application.reconciliation.ReconciliationTarget;
+import com.justcommit.backend.settlement.application.sellerorderreconciliation.SellerOrderSettlement;
 import com.justcommit.backend.settlement.domain.Settlement;
 import com.justcommit.backend.settlement.domain.SettlementStatus;
 import jakarta.persistence.LockModeType;
@@ -64,6 +65,32 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
     List<ReconciliationTarget> findReconciliationTargets(@Param("unfinished") Collection<SettlementStatus> unfinished,
                                                          @Param("completed") SettlementStatus completed,
                                                          @Param("completedSince") LocalDateTime completedSince);
+
+    // 판매자 주문 대사: market 응답의 판매자 주문들의 정산 (uk_settlement_seller_order_id).
+    // 종료 시각 조건이 없어 seller_order_closed_at이 null인 기존 정산도 나온다
+    @Query("""
+            SELECT new com.justcommit.backend.settlement.application.sellerorderreconciliation.SellerOrderSettlement(
+                       s.id, s.sellerOrderId, s.saleAmount, s.shippingFee, s.sellerBurdenAmount, s.sellerOrderClosedAt)
+              FROM Settlement s
+             WHERE s.sellerOrderId IN :sellerOrderIds
+            """)
+    List<SellerOrderSettlement> findSellerOrderSettlements(@Param("sellerOrderIds") Collection<Long> sellerOrderIds);
+
+    // 판매자 주문 대사의 고아 후보: 판매자 주문 종료 시각이 [from, to)인 정산 (idx_settlement_seller_order_closed_at).
+    // 종료 시각이 null인 기존 정산은 나오지 않는다
+    @Query("""
+            SELECT new com.justcommit.backend.settlement.application.sellerorderreconciliation.SellerOrderSettlement(
+                       s.id, s.sellerOrderId, s.saleAmount, s.shippingFee, s.sellerBurdenAmount, s.sellerOrderClosedAt)
+              FROM Settlement s
+             WHERE s.sellerOrderClosedAt >= :from AND s.sellerOrderClosedAt < :to
+             ORDER BY s.sellerOrderClosedAt, s.sellerOrderId
+            """)
+    List<SellerOrderSettlement> findSellerOrderSettlementsClosedBetween(@Param("from") LocalDateTime from,
+                                                                        @Param("to") LocalDateTime to);
+
+    // 판매자 주문 대사가 MISSING_SETTLEMENT를 기록하기 직전에 그사이 정산이 생긴 판매자 주문을 다시 찾는다
+    @Query("SELECT s.sellerOrderId FROM Settlement s WHERE s.sellerOrderId IN :sellerOrderIds")
+    List<Long> findExistingSellerOrderIds(@Param("sellerOrderIds") Collection<Long> sellerOrderIds);
 
     // 정산 대사가 UNREFLECTED_STATUS를 기록하기 직전에 아직 PENDING, FAILED인 정산만 다시 읽는다.
     // FOR SHARE로 잡아 기록하는 트랜잭션 동안 정산 지급이 상태를 바꾸지 못하게 한다
