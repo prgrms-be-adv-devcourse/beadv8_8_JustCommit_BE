@@ -75,20 +75,8 @@ public class Member extends BaseTimeEntity  {
         // 이메일·비밀번호 회원가입 (권한 MEMBER, 상태 ACTIVE로 고정)
         public static Member createLocal(String email, String encodedPassword, String nickname, String phone,
                                          String bankCode, String encryptedAccountNo, String accountHash, String accountHolder) {
-                Member member = new Member();
-                member.email = email;
-                member.password = encodedPassword;
-                member.nickname = nickname;
-                member.phone = phone;
-                member.role = Role.MEMBER;
-                member.provider = Provider.LOCAL;
-                member.status = MemberStatus.ACTIVE;
-                member.bankCode = bankCode;
-                member.accountNoEnc = encryptedAccountNo;
-                member.accountHash = accountHash;
-                member.accountHolder = accountHolder;
-                member.accountUpdatedAt = LocalDateTime.now();
-                return member;
+                return newActiveMember(Provider.LOCAL, null, email, encodedPassword, nickname, phone,
+                        bankCode, encryptedAccountNo, accountHash, accountHolder);
         }
 
         // 소셜 회원가입 (비밀번호 없음, 권한 MEMBER, 상태 ACTIVE로 고정)
@@ -99,9 +87,17 @@ public class Member extends BaseTimeEntity  {
                 if (provider == Provider.LOCAL) {
                         throw new IllegalArgumentException("소셜 회원은 소셜 가입 경로로만 생성할 수 있습니다.");
                 }
+                return newActiveMember(provider, providerId, email, null, nickname, phone,
+                        bankCode, encryptedAccountNo, accountHash, accountHolder);
+        }
+
+        // 가입 공통: 권한 MEMBER, 상태 ACTIVE, 계좌 등록 시각 = 지금
+        private static Member newActiveMember(Provider provider, String providerId, String email, String encodedPassword,
+                                              String nickname, String phone,
+                                              String bankCode, String encryptedAccountNo, String accountHash, String accountHolder) {
                 Member member = new Member();
                 member.email = email;
-                member.password = null;
+                member.password = encodedPassword;
                 member.nickname = nickname;
                 member.phone = phone;
                 member.role = Role.MEMBER;
