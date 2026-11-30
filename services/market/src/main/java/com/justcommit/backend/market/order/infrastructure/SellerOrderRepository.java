@@ -134,7 +134,7 @@ public interface SellerOrderRepository extends JpaRepository<SellerOrder, Long> 
     // 커서 (cursorAt, cursorId) 다음부터 limit개.
     // confirmedAt은 SellerOrderCompletion이 정산 이벤트를 발행할 때만 기록하므로 모두 취소된 판매자 주문은 빠진다.
     // 정렬과 커서가 idx_seller_order_confirmed_at_id (confirmed_at, id) 순서와 같아 인덱스를 커서 위치부터 limit개만 읽는다.
-    // 행 비교 (a, b) > (x, y)는 PostgreSQL에서 그대로 인덱스 조건이 된다 (V14 주석)
+    // 행 비교 (a, b) > (x, y)는 PostgreSQL에서 그대로 인덱스 조건이 된다 (V15 주석)
     @Query("""
             select new com.justcommit.backend.market.order.infrastructure.SettlementTargetRow(
                 s.id, s.sellerId, s.settlementBaseAmount, s.shippingFee, s.confirmedAt,
