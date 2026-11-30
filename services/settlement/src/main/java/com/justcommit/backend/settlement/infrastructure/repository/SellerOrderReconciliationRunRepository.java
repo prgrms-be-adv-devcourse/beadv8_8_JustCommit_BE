@@ -18,18 +18,33 @@ public class SellerOrderReconciliationRunRepository {
 
     private final JdbcTemplate jdbcTemplate;
 
+    // windowFrom, windowTo: 이 회차의 조회 기간 [from, to). from은 기간을 정하기 전에 실패하면 null
     public void insert(LocalDateTime startedAt, LocalDateTime finishedAt, ReconciliationRunResult result,
+                       LocalDateTime windowFrom, LocalDateTime windowTo,
                        int targetCount, int mismatchCount, int failedPageCount) {
         if (result != ReconciliationRunResult.SUCCEEDED && result != ReconciliationRunResult.FAILED) {
             throw new IllegalArgumentException("판매자 주문 대사 실행 결과는 SUCCEEDED, FAILED만 기록합니다: " + result);
         }
         jdbcTemplate.update("""
                 INSERT INTO seller_order_reconciliation_run
-                       (started_at, finished_at, result, target_count, mismatch_count, failed_page_count)
-                VALUES (?, ?, ?, ?, ?, ?)
+                       (started_at, finished_at, result, window_from, window_to,
+                        target_count, mismatch_count, failed_page_count)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 Timestamp.valueOf(startedAt), Timestamp.valueOf(finishedAt), result.name(),
+                windowFrom == null ? null : Timestamp.valueOf(windowFrom),
+                windowTo == null ? null : Timestamp.valueOf(windowTo),
                 targetCount, mismatchCount, failedPageCount);
+    }
+
+    // 다음 회차의 조회 시작 후보: 마지막 SUCCEEDED 회차의 조회 상한. 성공 이력이 없으면 비어 있음
+    public Optional<LocalDateTime> findLastSucceededWindowTo() {
+        Timestamp windowTo = jdbcTemplate.queryForObject("""
+                SELECT max(window_to)
+                  FROM seller_order_reconciliation_run
+                 WHERE result = 'SUCCEEDED'
+                """, Timestamp.class);
+        return Optional.ofNullable(windowTo).map(Timestamp::toLocalDateTime);
     }
 
     // 미실행 알림의 기준 시각: 마지막 SUCCEEDED 실행이 끝난 시각, 성공 이력이 없으면 BASELINE(배포 시각).

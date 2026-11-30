@@ -27,7 +27,9 @@ import java.util.Set;
 // 판매자 주문 대사 (docs/flows/confirm-settlement.md 「판매자 주문 대사」).
 // market의 종료된 판매자 주문과 settlement의 정산을 sellerOrderId로 비교해 불일치를 기록한다.
 // 돈을 움직이거나 정산을 만들지 않고 찾기만 한다.
-//   1. 기간 [실행 시각 - lookback, 실행 시각 - grace)를 정한다. 최근 grace 안에 끝난 판매자 주문은 다음 회차가 본다
+//   1. 기간 [from, 실행 시각 - grace)를 정한다. 최근 grace 안에 끝난 판매자 주문은 다음 회차가 본다.
+//      from은 실행 시각 - lookback과 마지막 성공 회차의 조회 상한(window_to) 중 이른 쪽이다.
+//      회차가 실패하거나 빠져도 마지막 성공 회차가 본 곳부터 이어서 보므로 빠지는 구간이 없다
 //   2. 트랜잭션 밖에서 market 정산 대상을 커서로 끝까지 읽는다. 한 페이지라도 실패하거나 응답이 틀리면(validate)
 //      비교할 수 없으므로 이번 회차는 아무것도 기록하지 않고 FAILED로 끝낸다
 //   3. 짧은 읽기 전용 트랜잭션으로 market 응답의 정산(기간 조건 없음)과 고아 후보(종료 시각이 같은 기간 안)를 읽는다
@@ -74,11 +76,12 @@ public class SellerOrderReconciliationService {
         long startNanos = System.nanoTime();
         // DB(timestamp(6))와 같은 마이크로초로 잘라 market 조회와 고아 후보 조회의 경계를 똑같이 둔다
         LocalDateTime startedAt = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
-        LocalDateTime from = startedAt.minus(properties.lookback());
         LocalDateTime to = startedAt.minus(properties.grace());
+        LocalDateTime from = null;
         Counts counts = new Counts();
         ReconciliationRunResult result;
         try {
+            from = windowFrom(startedAt);
             Map<Long, SettlementTarget> targets = fetchTargets(from, to);
             if (targets == null) {
                 counts.failedPages = 1;
@@ -98,7 +101,7 @@ public class SellerOrderReconciliationService {
         }
 
         LocalDateTime finishedAt = LocalDateTime.now(clock);
-        saveRun(startedAt, finishedAt, result, counts);
+        saveRun(startedAt, finishedAt, result, from, to, counts);
         metrics.runFinished(result, Duration.ofNanos(System.nanoTime() - startNanos));
         log.atInfo()
                 .addKeyValue("result", result)
@@ -112,6 +115,15 @@ public class SellerOrderReconciliationService {
                 .addKeyValue("failedPageCount", counts.failedPages)
                 .log("판매자 주문 대사를 마쳤습니다.");
         return result;
+    }
+
+    // 기본은 실행 시각 - lookback. 마지막 성공 회차의 조회 상한이 그보다 이르면(사이 회차가 실패하거나 빠짐) 거기부터 본다.
+    // 성공 이력이 없으면(배포 직후) 실행 시각 - lookback
+    private LocalDateTime windowFrom(LocalDateTime startedAt) {
+        LocalDateTime defaultFrom = startedAt.minus(properties.lookback());
+        return runRepository.findLastSucceededWindowTo()
+                .filter(lastTo -> lastTo.isBefore(defaultFrom))
+                .orElse(defaultFrom);
     }
 
     private void compareAndRecord(Map<Long, SettlementTarget> targets, LocalDateTime from, LocalDateTime to,
@@ -224,11 +236,12 @@ public class SellerOrderReconciliationService {
         return null;
     }
 
-    // 이력을 못 남기면 마지막 성공 시각이 오르지 않아 미실행 알림으로 드러난다
+    // 이력을 못 남기면 마지막 성공 시각이 오르지 않아 미실행 알림으로 드러난다.
+    // from은 기간을 정하기 전에 실패하면 null
     private void saveRun(LocalDateTime startedAt, LocalDateTime finishedAt, ReconciliationRunResult result,
-                         Counts counts) {
+                         LocalDateTime from, LocalDateTime to, Counts counts) {
         try {
-            runRepository.insert(startedAt, finishedAt, result, counts.targets, counts.mismatches,
+            runRepository.insert(startedAt, finishedAt, result, from, to, counts.targets, counts.mismatches,
                     counts.failedPages);
         } catch (RuntimeException e) {
             log.atError()
