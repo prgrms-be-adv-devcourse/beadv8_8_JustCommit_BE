@@ -7,10 +7,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 /**
- * 메일 발송 전용 실행기 (#421). 인증 메일 · 가입 계정 안내 메일의 SMTP 호출을 요청 스레드 밖에서 처리한다.
- * - 스레드 수는 core = max로 고정: 스레드가 모두 바쁘면 대기열에 쌓고, 대기열도 차면 제출을 거절한다 (TaskRejectedException)
- * - defaultCandidate = false: 이름(@Qualifier)으로만 주입되어, Spring Boot 기본 실행기(applicationTaskExecutor)는 그대로 유지된다
- * - 설정값은 application.yml의 member.mail.executor (기본값 없음, 키가 빠지면 앱이 시작하지 않음)
+ * 메일 발송 전용 실행기 (#421). 인증 · 안내 메일의 SMTP 호출을 요청 스레드 밖에서 처리한다.
+ * 스레드가 모두 바쁘면 대기열에 쌓고, 대기열도 차면 제출을 거절한다 (TaskRejectedException).
+ * defaultCandidate = false: 이름으로만 주입되어 Boot 기본 실행기는 그대로 유지된다. 설정은 member.mail.executor (기본값 없음)
  */
 @Configuration
 public class MailExecutorConfig {

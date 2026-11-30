@@ -12,10 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 판매자 상점 정보 (#417).
- * - 공개 조회: 누구나. 판매자가 아니거나 없는 회원 · 탈퇴 회원은 모두 404 SELLER_NOT_FOUND
- *   (탈퇴한 판매자를 어떻게 보일지는 탈퇴 Feature #405에서 다르게 정하면 바꿈)
- * - 소개글 수정: 판매자 본인만 (인증 정보의 회원 ID), 빈 문자열은 NULL로 저장
+ * 판매자 상점 정보 (#417). 공개 조회는 누구나, 소개글 수정은 판매자 본인만.
+ * 판매자가 아니거나 없는 회원 · 탈퇴 회원은 모두 404 SELLER_NOT_FOUND
  */
 @Service
 @RequiredArgsConstructor
