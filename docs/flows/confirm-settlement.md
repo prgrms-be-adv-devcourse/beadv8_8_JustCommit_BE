@@ -108,7 +108,7 @@ market의 종료된 판매자 주문과 settlement의 정산을 sellerOrderId로
 | 항목 | 내용 |
 |---|---|
 | 기간 | 판매자 주문 종료 시각이 [실행 시각 − 2일, 실행 시각 − 30분)인 것. 최근 30분 안에 끝난 판매자 주문은 Outbox 전달, Kafka 소비 재시도로 정산이 늦게 생길 수 있어 다음 회차가 봄 (하루 1번이라 회차끼리 하루가 겹침) |
-| market 조회 | `GET /internal/v1/sellerOrders/settlementTargets`를 트랜잭션 밖에서 커서로 끝까지 부름 (100개씩). 한 페이지라도 실패하거나 응답이 틀리면(`data` 없음, sellerOrderId 중복, `nextCursor` 반복) 이번 회차는 불일치를 하나도 기록하지 않고 `FAILED` |
+| market 조회 | `GET /internal/v1/sellerOrders/settlementTargets`를 트랜잭션 밖에서 커서로 끝까지 부름 (100개씩). 한 페이지라도 실패하거나 응답이 틀리면(`data` 없음, sellerOrderId 중복, `nextCursor` 반복, `type`, 금액, `confirmedAt` 중 하나라도 없음) 이번 회차는 불일치를 하나도 기록하지 않고 `FAILED` |
 | 정산 조회 | market 응답의 sellerOrderId로 정산을 찾음(종료 시각 조건 없음, 종료 시각이 null인 기존 정산 포함). 고아 후보는 `seller_order_closed_at`이 같은 기간 안인 정산 (생성 시각이 아니라 market과 같은 종료 시각 기준) |
 | 판매자 주문 종료 시각 | 정산의 `seller_order_closed_at`. 정산을 만들 때 `PurchaseConfirmed.confirmedAt`, `SellerOrderReturned.returnedAt`을 그대로 저장 (market의 `seller_order.confirmed_at`과 같은 값). Flyway V9 이전 정산은 null이고 채우지 않음 |
 | 기록 | `seller_order_reconciliation_mismatch`. 미해결 행에만 유니크 (`seller_order_id`, `mismatch_type`)라 같은 불일치는 한 행, 해결한 뒤 다시 생기면 새 행. `expected`는 market 값, `actual`은 정산 값과 settlementId (sellerId는 남기지 않음) |
