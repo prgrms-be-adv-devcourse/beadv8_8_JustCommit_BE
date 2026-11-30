@@ -1,9 +1,9 @@
 # 회원 탈퇴 응답 시간 · 장애 처리 (#531)
 
-Gateway · member · market · payment · settlement를 실제로 이은 로컬 환경에서 탈퇴 POST의 응답 시간과 장애 때의 응답 · 회원 상태를 확인한 기록이다. 대량 부하 · 처리량 측정이 아니다.
+Gateway · member · market · payment · settlement를 실제로 이은 Mac 로컬 환경에서 탈퇴 POST의 응답 시간과 장애 때의 응답 · 회원 상태를 확인한 기록이다. #708 배포 뒤 결과는 [운영 측정](#운영-측정)에 따로 기록한다. 대량 부하 · 처리량 측정이 아니다.
 결과는 **로컬 회원 정상**, **카카오 모의**, **장애**로 나눠 적고 서로 합쳐 평균 내지 않는다. 표본이 적어 p95는 쓰지 않는다.
 
-| 항목 | 상태 |
+| Mac 로컬 측정 항목 | 상태 |
 |---|---|
 | 로컬 회원 정상 경로 | 측정 (10회) |
 | 카카오 회원 정상 · 오류 · 시간 초과 | **모의 카카오로만** 측정. 실제 카카오 API는 **미실행** |
@@ -115,11 +115,72 @@ Gateway · member · market · payment · settlement를 실제로 이은 로컬 
 - 자동 재요청 없음: member가 처리한 탈퇴 POST는 회차마다 1건(`http_server_requests_seconds_count` 증가분), 대기 세션은 최대 1, Gateway 504 로그는 회차마다 1건, Gateway 라우트에 `Retry` 필터 없음
 - 잠금이 풀린 뒤 기존 Access는 401 `INVALID_TOKEN`
 
+## 운영 측정
+
+| 항목 | 값 |
+|---|---|
+| 환경 | 운영 Grafana MCP → Prometheus (`uid=prometheus`). member 1대(`10.0.7.76:8081`), Gateway 2대. 앱 지표 수집 경로는 [관측 설계](../../docs/infra/observability.md) 참조 |
+| 배포 | `9feeb03` (#708), 2026-11-30 15:13 KST 완료 |
+| 기준 조회 | 2026-11-30 15:21:35.804 KST. member `up=1`, 신규 Timer 48개 시계열의 `count` · `sum` · `max` 모두 0 |
+| 일반 회원 직접 탈퇴 뒤 | 2026-11-30 15:27:41.732 KST |
+| 카카오 연결 해제 웹훅 관측 구간 종료 | 2026-11-30 15:32:35.380 KST. Timer와 직접 탈퇴 POST를 15:32:43.476 KST에 재조회해 같은 값 확인 |
+
+### 구간별 시간
+
+각 구간의 시작과 끝 사이의 누적 `count` · `sum` 차이를 사용했다. 평균은 `Δsum / Δcount × 1000`이다. 아래 Timer 이름에는 공통 접두어 `replant_member_withdrawal_`와 접미어 `_seconds`를 생략했다.
+
+| 조회 구간 (KST) | Timer / `outcome` | Δcount (건) | Δsum (초) | 평균 (ms) | 종료 시점 `max` (ms) |
+|---|---|---:|---:|---:|---:|
+| 15:21:35.804 → 15:27:41.732 | `parallel_check` / `allowed` | 1 | 0.093716626 | 93.717 | 93.717 |
+| 〃 | `final_transaction` / `committed` | 1 | 0.331856274 | 331.856 | 331.856 |
+| 〃 | `redis_record_cutoff` / `updated` | 1 | 0.005959443 | 5.959 | 5.959 |
+| 15:27:41.732 → 15:32:35.380 | `final_transaction` / `committed` | 1 | 0.109667570 | 109.668 | 109.668 |
+| 〃 | `redis_record_cutoff` / `unchanged` | 1 | 0.023194389 | 23.194 | 23.194 |
+
+세 조회 시점 모두 48/48개 시계열을 반환했다. 각 구간에서 표에 없는 조합은 Δcount·Δsum·종료 시점 `max`가 모두 0이며 평균은 계산할 수 없다. `max`는 Timer의 조회 시점 값이다. 두 번째 구간의 `committed` 누적값은 2건·0.441523844초였고, `allowed`와 `updated`의 누적값은 직전 값 그대로였다.
+
+`redis_record_cutoff`의 `unchanged`는 기존 폐기 기준 시각을 유지했다는 뜻이다. 이 경우에도 Redis 키의 TTL은 바뀔 수 있다.
+
+### HTTP 응답과 측정 한계
+
+이전 기능 검증에서는 실제 카카오 계정으로 회원가입, replant에서 직접 탈퇴, 동일 계정의 재가입 제한을 확인했다. 당시 개별 카카오 연결 해제 API(`POST /v1/user/unlink`) 호출의 HTTP 응답 코드와 응답 시간은 측정하지 않았다. 아래 표의 카카오 연결 해제 웹훅 관측은 이번 운영 측정에서 기록한 것이다.
+
+| 경로 | 일반 회원 직접 탈퇴 구간 | 카카오 연결 해제 웹훅 관측 구간 |
+|---|---|---|
+| member `POST /api/v1/users/me/withdrawal` | 기준 시계열 없음 → HTTP 200 1건, 789.209 ms | count 1 → 1, sum 0.789208635초 유지. 추가 표본 0건 |
+| Gateway POST `routeId="member-withdrawal"` (`10.42.0.197:8080`) | 종료 시점 HTTP 200 누적 1건, 808.214 ms. 첫 기준의 라우트별 값은 확인하지 못함. [Gateway 제한 20초](../../docs/conventions/resilience.md) 대비 4.04% | count 1 → 1, sum 0.808214103초 유지. 추가 표본 0건 |
+| member `POST /api/v1/webhooks/kakao/unlink` | 종료 시점 시계열 없음 | HTTP 200 시계열 신규 관측 1건, 수신 응답 24.036 ms. 비동기 자동 탈퇴의 완료 시간은 미측정 |
+| 실제 카카오 연결 해제 API `POST /v1/user/unlink` | 모든 `outcome`의 표본 0건 | 모든 `outcome`의 표본 0건. 실제 호출의 결과 · HTTP 상태 코드 · 응답 시간 미측정 |
+
+두 비교 구간에서 관측된 member 프로세스 시작 시각 변화와 Timer 카운터 리셋은 0회, `up` 최솟값은 1이었다. 두 번째 구간에서는 Gateway 두 대와 기존 직접 탈퇴 POST 카운터도 같은 방식으로 확인했다. 최종 트랜잭션과 Redis 폐기 기준 시각 기록은 [지표 정의](../../docs/infra/observability.md#회원-탈퇴-구간별-지표)에 따라 여러 처리 경로에서 집계된다. 요청 ID가 없어 두 표본을 웹훅에 귀속하거나 다른 요청·재처리 혼입을 배제할 수 없다. 카카오 회원 직접 탈퇴의 추가 POST 표본은 관측되지 않았다. 운영 장애 재현과 p95는 이 측정 범위에 포함되지 않는다.
+
+### PromQL
+
+아래 선택자를 즉시 조회하고 기준값은 저장한 조회 결과 또는 `@ 1796020061.732`(15:27:41.732 KST)로 비교했다.
+
+```promql
+{__name__=~"replant_member_withdrawal_(parallel_check|final_transaction|redis_record_cutoff|kakao_unlink)_seconds_(count|sum|max)",service="member"}
+{__name__=~"http_server_requests_seconds_(count|sum|max)",service="member",method="POST",uri="/api/v1/users/me/withdrawal"}
+{__name__=~"spring_cloud_gateway_requests_seconds_(count|sum|max)",service="gateway",httpMethod="POST",routeId="member-withdrawal"}
+{__name__=~"http_server_requests_seconds_(count|sum)",service="member",uri=~"(?i).*(kakao|unlink|webhook).*"}
+up{service="member"}
+process_start_time_seconds{service=~"member|gateway"}
+changes(process_start_time_seconds{service=~"member|gateway"}[293648ms])
+min_over_time(up{service=~"member|gateway",job="spring"}[293648ms])
+resets(replant_member_withdrawal_parallel_check_seconds_count{service="member"}[293648ms])
+resets(http_server_requests_seconds_count{service="member",method="POST",uri="/api/v1/users/me/withdrawal"}[293648ms])
+resets(spring_cloud_gateway_requests_seconds_count{service="gateway",httpMethod="POST",routeId="member-withdrawal"}[293648ms])
+```
+
+첫 비교 구간에서는 member에 `[365928ms]`를 적용해 시작 시각 변화, `up` 및 Timer 리셋을 확인했다. `resets`는 지표마다 `_count`와 `_sum`을 따로 조회했다.
+
 ## 측정하지 않은 것
+
+아래 표는 위 Mac 로컬 측정의 범위다.
 
 | 항목 | 이유 · 남은 일 |
 |---|---|
-| 구간별 시간 (3곳 병렬 확인 · 카카오 연결 해제 · 최종 DB · Redis 처리) | 위 Mac 측정 당시에는 구간 계측이 없었다. 후속 #708의 [지표 정의와 조회 방법](../../docs/infra/observability.md#회원-탈퇴-구간별-지표)을 사용해 별도 회차로 측정한다 |
+| 구간별 시간 (3곳 병렬 확인 · 카카오 연결 해제 · 최종 DB · Redis 처리) | Mac 측정 당시에는 구간 계측이 없었다. #708 배포 뒤 확인 내용은 [운영 측정](#운영-측정) 참조 |
 | 실제 카카오 API | 호출하지 않음. 실제 카카오 연결 해제 시간 · 오류 형식은 이 기록에 없다 |
 | 그 밖의 장애 | market · payment 단독 장애, 여러 곳 동시 장애, 카카오 연결 실패 · `-101`, 재처리까지 실패하는 긴 Redis 장애, 카카오 회원의 504 |
 | 운영 환경 | 로컬 한 기계라 절대값은 운영과 다르다 |
