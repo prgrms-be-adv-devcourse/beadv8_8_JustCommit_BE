@@ -19,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
-// 판매자 등록
 @Service
 @RequiredArgsConstructor
 public class SellerRegisterService {

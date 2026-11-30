@@ -12,7 +12,6 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 
-// 소셜 로그인 인증 실패
 // 이유와 관계없이 프론트 콜백 주소로 SOCIAL_LOGIN_FAILED 전달(실제 이유는 서버 로그에만)
 // common의 SecurityConfig가 AuthenticationFailureHandler 타입으로 찾아서 연결
 @Slf4j
