@@ -26,7 +26,7 @@ market 서비스가 소유하는 테이블입니다 (market DB).
 |---|---|
 | `CART` | 장바구니 |
 | `ORDERS` | 구매자 주문 |
-| `SELLER_ORDER` | 판매자별 주문 (배송비 · 배송 단위 · `confirmedAt`, 결제 완료 시각 `paid_at`(재결제면 재결제 완료 시각, 수락 마감의 기준, Flyway V9), 정산 대상 조회 인덱스 `idx_seller_order_confirmed_at_id (confirmed_at, id)`(Flyway V14)) |
+| `SELLER_ORDER` | 판매자별 주문 (배송비 · 배송 단위 · `confirmedAt`, 결제 완료 시각 `paid_at`(재결제면 재결제 완료 시각, 수락 마감의 기준, Flyway V9), 정산 대상 조회 인덱스 `idx_seller_order_confirmed_at_id (confirmed_at, id)`(Flyway V15)) |
 | `ORDERS_ITEM` | 주문상품 (`ACCEPT_PENDING` · `NORMAL` · `CANCEL_PROCESSING`, `CANCELLED`, `REVIEW_REQUIRED`, 반품 `RETURN_REQUESTED`, `RETURN_IN_TRANSIT`, `RETURN_PROCESSING`, `RETURNED` 등, 환불 Saga 복구용 `attempt_count`, `attempted_at`, `last_error`, 취소 사유 `cancel_reason`(`BUYER`, `SELLER`, `AUTO`, Flyway V9)) |
 | `SHIPMENT` | 배송 (방향 `direction`: 가는 길 `OUTBOUND` / 반품 `RETURN`, 가는 길만 판매자 주문당 1개(부분 유니크 인덱스, Flyway V10), 택배 예약 · 취소 큐용 `next_attempt_at` · `attempt_count` · `last_error`, 취소 누른 시각 `cancel_requested_at`, 택배 예약 첫 요청 본문 암호문 `booking_request`(Flyway V14, market 전용 키 `MARKET_BOOKING_REQUEST_KEY`, 예약 · 취소로 큐를 떠나면 비움)) |
 | `SHIPMENT_CANCEL_RESULT` | 택배 취소 결과 (배송 · 판매자 주문 · 취소됨 / 취소 불가 · 시각). 택배 취소 큐가 쓰고 주문 Saga 복구가 읽어 환불 · 되돌림 → [ADR 0026](../decisions/0026-courier-cancel-queue-and-distance-judgment.md) |
