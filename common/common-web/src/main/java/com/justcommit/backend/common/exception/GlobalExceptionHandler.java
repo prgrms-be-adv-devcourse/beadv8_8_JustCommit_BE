@@ -5,10 +5,13 @@ import com.justcommit.backend.common.client.exception.InternalApiResultUnknownEx
 import com.justcommit.backend.common.client.exception.InternalApiUnavailableException;
 import com.justcommit.backend.common.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -74,6 +77,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(HttpRequestMethodNotSupportedException e) {
         return toResponse(CommonErrorCode.METHOD_NOT_ALLOWED);
+    }
+
+    // 지원하지 않는 요청 본문 형식 (예: JSON API에 Content-Type: text/plain)
+    // 없으면 아래 Exception 핸들러가 잡아 클라이언트 실수가 500 + 에러 로그가 됨
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException e) {
+        return toResponse(CommonErrorCode.UNSUPPORTED_MEDIA_TYPE);
+    }
+
+    // 클라이언트가 받을 수 있는 형식(Accept)으로 응답할 수 없음 (예: Accept: text/html)
+    // JSON 본문을 붙이면 그 본문도 쓸 수 없으므로 본문 없이 406만 보냄
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<Void> handleNotAcceptable(HttpMediaTypeNotAcceptableException e) {
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).build();
     }
 
     // 다른 서비스에 연결하지 못함 (재시도해도 안전)
