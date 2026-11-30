@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import static com.justcommit.backend.member.presentation.validation.MemberValidation.*;
+import static com.justcommit.backend.member.presentation.RequestValues.blankToNull;
 
 public record SignupRequest(
         @NotBlank(message = "이메일을 입력해주세요.")
@@ -65,10 +66,5 @@ public record SignupRequest(
             recipientName, recipientPhone, zipcode, address1,
             blankToNull(address2), blankToNull(addressName)
     );
-  }
-
-  // 선택 입력값은 빈 문자열("", "  ")을 NULL로 통일
-  private static String blankToNull(String value) {
-    return (value == null || value.isBlank()) ? null : value;
   }
 }
