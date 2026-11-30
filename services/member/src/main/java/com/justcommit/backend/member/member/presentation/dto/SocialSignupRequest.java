@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import static com.justcommit.backend.member.presentation.validation.MemberValidation.*;
+import static com.justcommit.backend.member.presentation.RequestValues.blankToNull;
 
 // 소셜 회원가입 추가정보 (이메일·비밀번호 없음: 이메일은 가입 토큰에서, 비밀번호 사용x)
 public record SocialSignupRequest(
@@ -58,10 +59,5 @@ public record SocialSignupRequest(
             recipientName, recipientPhone, zipcode, address1,
             blankToNull(address2), blankToNull(addressName)
     );
-  }
-
-  // 선택 입력값 빈 문자열은 NULL로 통일
-  private static String blankToNull(String value) {
-    return (value == null || value.isBlank()) ? null : value;
   }
 }

@@ -5,6 +5,7 @@ import com.justcommit.backend.member.auth.infrastructure.mail.AccountReminderMai
 import com.justcommit.backend.member.auth.infrastructure.redis.EmailVerificationRedisStore;
 import com.justcommit.backend.member.config.MailExecutorConfig;
 import com.justcommit.backend.member.domain.Member;
+import com.justcommit.backend.member.domain.MemberEmail;
 import com.justcommit.backend.member.domain.MemberStatus;
 import com.justcommit.backend.member.domain.Provider;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
@@ -16,7 +17,6 @@ import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 
 import java.util.EnumSet;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 
@@ -57,7 +57,7 @@ public class AccountReminderService {
   }
 
   public void sendReminder(String rawEmail) {
-    String email = rawEmail.trim().toLowerCase(Locale.ROOT);
+    String email = MemberEmail.normalize(rawEmail);
     EmailVerificationRedisStore.SendResult slot = store.tryAcquireSend(EmailSendQuota.ACCOUNT_REMINDER, email,
         EmailSendPolicy.COOLDOWN, EmailSendPolicy.DAILY_LIMIT, EmailSendPolicy.DAILY_WINDOW);
     if (slot.status() != EmailVerificationRedisStore.SendStatus.ACQUIRED) {

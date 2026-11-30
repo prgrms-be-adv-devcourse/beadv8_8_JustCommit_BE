@@ -8,6 +8,7 @@ import com.justcommit.backend.member.domain.exception.MemberErrorCode;
 import com.justcommit.backend.member.event.MemberUpdated;
 import com.justcommit.backend.member.infrastructure.lock.MemberLocker;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
+import com.justcommit.backend.member.infrastructure.repository.MemberUniqueConstraints;
 import com.justcommit.backend.member.seller.infrastructure.SellerRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -62,8 +63,7 @@ public class NicknameChangeService {
 
   // 닉네임 제약만 409로 바꾸고, 예상하지 못한 제약 위반은 그대로 던짐 (500 + 로그)
   private MemberErrorCode toDuplicateErrorCode(DataIntegrityViolationException e) {
-    String message = String.valueOf(e.getMostSpecificCause().getMessage());
-    if (message.contains("uk_member_nickname")) {
+    if (MemberUniqueConstraints.isViolated(e, MemberUniqueConstraints.NICKNAME)) {
       return MemberErrorCode.DUPLICATE_NICKNAME;
     }
     throw e;

@@ -10,7 +10,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -49,7 +48,6 @@ class LoginServiceTest {
   @Mock
   private AccessIssueTimeGuard accessIssueTimeGuard;
 
-  @InjectMocks
   private LoginService loginService;
 
   private static final String EMAIL = "test@gmail.com";
@@ -61,7 +59,9 @@ class LoginServiceTest {
   // @Value 필드는 Spring없이 채워지지 않아서 직접 주입
   @BeforeEach
   void setUp() {
-    ReflectionTestUtils.setField(loginService, "accessTokenExpiration", Duration.ofMinutes(30));
+    // 토큰 발급은 실제 LoginTokenIssuer에 위 mock(JwtProvider · RefreshTokenIssuer)을 넣어 같이 확인
+    LoginTokenIssuer loginTokenIssuer = new LoginTokenIssuer(jwtProvider, refreshTokenIssuer, Duration.ofMinutes(30));
+    loginService = new LoginService(memberLocker, passwordEncoder, loginTokenIssuer, accessIssueTimeGuard);
     // 가드는 넘겨받은 로그인 처리를 그대로 한 번 실행 (트랜잭션 · 대기는 AccessIssueTimeGuardIntegrationTest에서 확인)
     lenient().when(accessIssueTimeGuard.runWithRetry(any()))
         .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());

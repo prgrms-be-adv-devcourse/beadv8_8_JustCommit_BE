@@ -3,6 +3,7 @@ package com.justcommit.backend.member.auth.application;
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.member.auth.infrastructure.jwt.JwtProvider;
 import com.justcommit.backend.member.domain.Member;
+import com.justcommit.backend.member.domain.MemberEmail;
 import com.justcommit.backend.member.domain.MemberStatus;
 import com.justcommit.backend.member.domain.Provider;
 import com.justcommit.backend.member.domain.exception.MemberErrorCode;
@@ -18,7 +19,6 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.Locale;
 
 // 소셜 로그인: 기존 회원이면 토큰 발급, 신규 회원이면 가입 토큰 발급
 @Service
@@ -28,13 +28,10 @@ public class SocialLoginService {
   private final MemberRepository memberRepository;
   private final MemberLocker memberLocker;
   private final JwtProvider jwtProvider;
-  private final RefreshTokenIssuer refreshTokenIssuer;
+  private final LoginTokenIssuer loginTokenIssuer;
   private final AccessIssueTimeGuard accessIssueTimeGuard;
   private final KakaoUnlinkReceiptRepository unlinkReceiptRepository;
   private final RejoinRestriction rejoinRestriction;
-
-  @Value("${jwt.access-token-expiration}")
-  private Duration accessTokenExpiration;
 
   @Value("${jwt.signup-token-expiration}")
   private Duration signupTokenExpiration;
@@ -73,11 +70,11 @@ public class SocialLoginService {
       if (member.getStatus() == MemberStatus.INACTIVE) {
         member.restoreActive();
       }
-      return new SocialLoginResult.ExistingMember(issueTokens(member, issuedAt), withdrawalHeldRestored);
+      return new SocialLoginResult.ExistingMember(loginTokenIssuer.issue(member, issuedAt), withdrawalHeldRestored);
     }
 
     // 신규: 같은 이메일로 가입한 회원이 있으면 소셜 가입 차단
-    String email = normalizeEmail(command.email());
+    String email = MemberEmail.normalize(command.email());
     if (memberRepository.existsByEmail(email)) {
       throw new BusinessException(MemberErrorCode.SOCIAL_EMAIL_CONFLICT);
     }
@@ -101,27 +98,5 @@ public class SocialLoginService {
         .findWithdrawalHandlerForUpdate(member.getId(), member.getTokenVersion())
         .map(KakaoUnlinkReceipt::isWithdrawalHeld)
         .orElse(false);
-  }
-
-  // LoginService와 같은 방식으로 Access·Refresh 발급 (기존 회원: 잠금 · 상태 · 발급 시각 확인 뒤 호출됨)
-  private LoginResult issueTokens(Member member, Instant issuedAt) {
-    String role = member.getRole().name();
-    String accessToken = jwtProvider.createAccessToken(member.getId(), role, issuedAt);
-    String refreshToken = refreshTokenIssuer.issue(member.getId(), member.getTokenVersion());
-
-    return new LoginResult(
-            member.getId(),
-            accessToken,
-            accessTokenExpiration.toSeconds(),
-            member.getNickname(),
-            role,
-            refreshToken,
-            RefreshTokenIssuer.REFRESH_TOKEN_TTL
-    );
-  }
-
-  // LoginService·SignupService와 같은 규칙
-  private String normalizeEmail(String email) {
-    return email.trim().toLowerCase(Locale.ROOT);
   }
 }

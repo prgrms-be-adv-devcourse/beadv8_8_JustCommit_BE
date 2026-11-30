@@ -7,11 +7,13 @@ import com.justcommit.backend.member.address.infrastructure.AddressRepository;
 import com.justcommit.backend.member.auth.domain.EmailPurpose;
 import com.justcommit.backend.member.auth.infrastructure.redis.EmailVerificationRedisStore;
 import com.justcommit.backend.member.domain.Member;
+import com.justcommit.backend.member.domain.MemberEmail;
 import com.justcommit.backend.member.domain.exception.MemberErrorCode;
 import com.justcommit.backend.member.event.MemberCreated;
 import com.justcommit.backend.member.infrastructure.crypto.AccountCipher;
 import com.justcommit.backend.member.infrastructure.crypto.MemberHmac;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
+import com.justcommit.backend.member.infrastructure.repository.MemberUniqueConstraints;
 import com.justcommit.backend.member.withdrawal.application.RejoinRestriction;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -19,7 +21,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Locale;
+import static com.justcommit.backend.member.infrastructure.repository.MemberUniqueConstraints.isViolated;
 
 // 회원가입·닉네임·휴대폰 중복 확인
 @Service
@@ -37,7 +39,7 @@ public class SignupService {
   // 회원가입: 이메일 인증 확인 → 중복 검사 → 회원 저장 → 기본 배송지 저장 → 인증 완료 상태 삭제
   @Transactional
   public SignupResult signup(SignupCommand command) {
-    String email = normalizeEmail(command.email());
+    String email = MemberEmail.normalize(command.email());
 
     // 인증 없이 가입 API 직접 호출해도 여기서 막힘
     if (!verificationStore.isVerified(EmailPurpose.SIGNUP, email)) {
@@ -117,24 +119,18 @@ public class SignupService {
 
   // DB가 알려 준 제약 이름으로 어떤 값이 겹쳤는지 구분
   private MemberErrorCode toDuplicateErrorCode(DataIntegrityViolationException e) {
-    String message = String.valueOf(e.getMostSpecificCause().getMessage());
-    if (message.contains("uk_member_email")) {
+    if (isViolated(e, MemberUniqueConstraints.EMAIL)) {
       return MemberErrorCode.DUPLICATE_EMAIL;
     }
-    if (message.contains("uk_member_nickname")) {
+    if (isViolated(e, MemberUniqueConstraints.NICKNAME)) {
       return MemberErrorCode.DUPLICATE_NICKNAME;
     }
-    if (message.contains("uk_member_phone")) {
+    if (isViolated(e, MemberUniqueConstraints.PHONE)) {
       return MemberErrorCode.DUPLICATE_PHONE;
     }
-    if (message.contains("uk_member_account_hash")) {
+    if (isViolated(e, MemberUniqueConstraints.ACCOUNT_HASH)) {
       return MemberErrorCode.DUPLICATE_ACCOUNT;
     }
     throw e;  // 예상하지 못한 제약 위반은 숨기지 않고 그대로 던짐 (500 + 로그)
-  }
-
-  // EmailVerificationService와 같은 규칙 (Redis 키·DB 값이 일치해야 함)
-  private String normalizeEmail(String email) {
-    return email.trim().toLowerCase(Locale.ROOT);
   }
 }
