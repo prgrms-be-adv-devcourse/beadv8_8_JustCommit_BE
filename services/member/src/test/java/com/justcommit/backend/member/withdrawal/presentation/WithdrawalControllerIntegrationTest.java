@@ -5,6 +5,7 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.justcommit.backend.member.auth.application.RevocationOutcomeUnknownException;
 import com.justcommit.backend.member.domain.Member;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,7 @@ class WithdrawalControllerIntegrationTest extends MemberIntegrationTest {
   @Autowired PasswordEncoder passwordEncoder;
   @Autowired JdbcTemplate jdbcTemplate;
   @Autowired StringRedisTemplate redisTemplate;
+  @Autowired MeterRegistry meterRegistry;
 
   private final HttpClient httpClient = HttpClient.newHttpClient();
 
@@ -86,6 +88,8 @@ class WithdrawalControllerIntegrationTest extends MemberIntegrationTest {
   @DisplayName("사전 확인: 200 status · blockers(서비스 · 사유 · details), 캐시하지 않음(no-store)")
   void checkEligibility() throws Exception {
     Login login = login(saveMember());
+    long checks = timerCount("parallel.check", "allowed");
+    long blockedChecks = timerCount("parallel.check", "blocked");
 
     stubChecks(PASS, PASS, PASS);
     HttpResponse<String> allowed = send("GET", WITHDRAWAL, login.accessToken(), null);
@@ -98,6 +102,8 @@ class WithdrawalControllerIntegrationTest extends MemberIntegrationTest {
     assertThat(blocked.statusCode()).isEqualTo(200);
     assertThat(blocked.body()).contains("\"status\":\"BLOCKED\"", "\"service\":\"market\"",
         "\"ACTIVE_BUYER_ORDER\"", "\"activeBuyerOrderCount\":2");
+    assertThat(timerCount("parallel.check", "allowed")).isEqualTo(checks);
+    assertThat(timerCount("parallel.check", "blocked")).isEqualTo(blockedChecks);
   }
 
   @Test
@@ -118,11 +124,17 @@ class WithdrawalControllerIntegrationTest extends MemberIntegrationTest {
     Member member = saveMember();
     Login login = login(member);
     stubChecks(PASS, PASS, PASS);
+    long checks = timerCount("parallel.check", "allowed");
+    long commits = timerCount("final.transaction", "committed");
+    long writes = timerCount("redis.record.cutoff", "updated");
 
     HttpResponse<String> response = send("POST", WITHDRAWAL, login.accessToken(), passwordBody(PASSWORD));
 
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     assertThat(response.body()).contains("\"revocationCompleted\":true");
+    assertThat(timerCount("parallel.check", "allowed")).isEqualTo(checks + 1);
+    assertThat(timerCount("final.transaction", "committed")).isEqualTo(commits + 1);
+    assertThat(timerCount("redis.record.cutoff", "updated")).isEqualTo(writes + 1);
     assertThat(response.headers().firstValue("Set-Cookie")).hasValueSatisfying(cookie -> assertThat(cookie)
         .contains("refreshToken=", "Max-Age=0", "Path=/api/v1/auth", "HttpOnly"));
     assertThat(response.headers().firstValue("Cache-Control")).hasValueSatisfying(v -> assertThat(v).contains("no-store"));
@@ -140,16 +152,64 @@ class WithdrawalControllerIntegrationTest extends MemberIntegrationTest {
     stubChecks(PASS, PASS, PASS);
     doThrow(new RedisConnectionFailureException("Redis 기록 실패 (테스트)"))
         .when(revokedMemberRedisStore).recordCutoff(anyLong(), any(), any());
+    long failures = timerCount("redis.record.cutoff", "error");
 
     HttpResponse<String> response = send("POST", WITHDRAWAL, login.accessToken(), passwordBody(PASSWORD));
 
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     assertThat(response.body()).contains("\"revocationCompleted\":false");
+    assertThat(timerCount("redis.record.cutoff", "error")).isEqualTo(failures + 1);
     assertThat(response.headers().firstValue("Set-Cookie")).hasValueSatisfying(c -> assertThat(c).contains("Max-Age=0"));
     // 폐기 기록(Redis)만 늦어졌고 탈퇴와 MemberWithdrawn은 함께 커밋돼 있음 (#408)
     assertThat(jdbcTemplate.queryForObject(
         "select count(*) from outbox_event where event_type = 'MemberWithdrawn' and aggregate_id = ?",
         Long.class, String.valueOf(member.getId()))).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("탈퇴 확인 실패는 unavailable로 기록하고 최종 DB 작업은 시작하지 않는다")
+  void withdrawCheckUnavailableIsMeasured() throws Exception {
+    Login login = login(saveMember());
+    stubChecks(PASS, null, PASS);
+    long checks = timerCount("parallel.check", "unavailable");
+    long commits = timerCount("final.transaction", "committed");
+
+    assertThat(send("POST", WITHDRAWAL, login.accessToken(), passwordBody(PASSWORD)).statusCode())
+        .isEqualTo(503);
+
+    assertThat(timerCount("parallel.check", "unavailable")).isEqualTo(checks + 1);
+    assertThat(timerCount("final.transaction", "committed")).isEqualTo(commits);
+  }
+
+  @Test
+  @DisplayName("[S-B06] 최종 탈퇴 조건이 충족되지 않으면 409와 blocked 표본을 남긴다")
+  void withdrawBlockedIsMeasured() throws Exception {
+    Login login = login(saveMember());
+    stubChecks(BLOCK, PASS, PASS);
+    long checks = timerCount("parallel.check", "blocked");
+
+    HttpResponse<String> response = send("POST", WITHDRAWAL, login.accessToken(), passwordBody(PASSWORD));
+
+    assertThat(response.statusCode()).isEqualTo(409);
+    assertThat(response.body()).contains("\"code\":\"WITHDRAWAL_BLOCKED\"");
+    assertThat(timerCount("parallel.check", "blocked")).isEqualTo(checks + 1);
+  }
+
+  @Test
+  @DisplayName("Actuator가 탈퇴 타이머 네 종류의 count, sum, max와 고정 outcome을 노출한다")
+  void exposesWithdrawalTimers() throws Exception {
+    HttpResponse<String> response = send("GET", "/actuator/prometheus", null, null);
+    assertThat(response.statusCode()).isEqualTo(200);
+    for (String metric : new String[]{"parallel_check", "final_transaction", "redis_record_cutoff", "kakao_unlink"}) {
+      for (String statistic : new String[]{"count", "sum", "max"}) {
+        assertThat(response.body()).containsPattern("(?m)^replant_member_withdrawal_" + metric + "_seconds_"
+            + statistic + "\\{[^}]*outcome=\"error\"[^}]*} ");
+      }
+    }
+  }
+
+  private long timerCount(String metric, String outcome) {
+    return meterRegistry.get("replant.member.withdrawal." + metric).tag("outcome", outcome).timer().count();
   }
 
   @Test

@@ -12,9 +12,13 @@ import com.justcommit.backend.member.domain.Member;
 import com.justcommit.backend.member.domain.MemberStatus;
 import com.justcommit.backend.member.domain.exception.MemberErrorCode;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -75,6 +79,9 @@ class TokenRevocationServiceIntegrationTest extends MemberIntegrationTest {
   @Autowired
   private PasswordEncoder passwordEncoder;
 
+  @Autowired
+  private MeterRegistry meterRegistry;
+
   @BeforeEach
   void flushRedis() {
     try (var connection = redisTemplate.getRequiredConnectionFactory().getConnection()) {
@@ -88,10 +95,14 @@ class TokenRevocationServiceIntegrationTest extends MemberIntegrationTest {
     Member member = saveMember();
     refreshTokenRedisStore.save("old-refresh", member.getId(), 0, TTL);
     refreshTokenRedisStore.save("old-refresh-other-device", member.getId(), 0, TTL);
+    long transactions = withdrawalTimerCount("final.transaction");
+    long writes = withdrawalTimerCount("redis.record.cutoff");
 
     RevocationResult result = tokenRevocationService.revoke(member.getId(), RevocationReason.PASSWORD_CHANGED, m -> { });
 
     assertThat(result).isEqualTo(RevocationResult.COMPLETED);
+    assertThat(withdrawalTimerCount("final.transaction")).isEqualTo(transactions);
+    assertThat(withdrawalTimerCount("redis.record.cutoff")).isEqualTo(writes);
     assertThat(memberRepository.findById(member.getId()).orElseThrow().getTokenVersion()).isEqualTo(1);
     TokenRevocation revocation = onlyRevocationOf(member.getId());
     assertThat(revocation.getStatus()).isEqualTo(RevocationStatus.RECORDED);
@@ -248,21 +259,39 @@ class TokenRevocationServiceIntegrationTest extends MemberIntegrationTest {
         .isEqualTo(String.valueOf(newer.getCutoffAt().getEpochSecond()));
     assertThat(revocationRepository.findById(older.getId()).orElseThrow().getStatus())
         .isEqualTo(RevocationStatus.RECORDED);
+
+    Timer unchanged = meterRegistry.get("replant.member.withdrawal.redis.record.cutoff")
+        .tag("outcome", "unchanged").timer();
+    long unchangedWrites = unchanged.count();
+    assertThat(revocationRecorder.record(newer)).isTrue();
+    assertThat(unchanged.count()).isEqualTo(unchangedWrites + 1);
+    assertThat(redisTemplate.opsForValue().get(revokedKey(member.getId())))
+        .isEqualTo(String.valueOf(newer.getCutoffAt().getEpochSecond()));
   }
 
-  @Test
+  @ParameterizedTest
+  @EnumSource(value = RevocationReason.class, names = {"PASSWORD_CHANGED", "WITHDRAWN"})
   @DisplayName("보관 기한이 지난 작업은 Redis에 기록하지 않고 EXPIRED로 끝낸다")
-  void expiredRevocationIsNotRecorded() {
+  void expiredRevocationIsNotRecorded(RevocationReason reason) {
     Member member = saveMember();
     Instant longAgo = databaseClock.now().minus(RETENTION).minusSeconds(5);
     TokenRevocation expired = revocationRepository.save(
-        TokenRevocation.create(member.getId(), RevocationReason.PASSWORD_CHANGED, 1, longAgo, RETENTION));
+        TokenRevocation.create(member.getId(), reason, 1, longAgo, RETENTION));
+    long writes = withdrawalTimerCount("redis.record.cutoff");
 
     assertThat(revocationRecorder.record(expired)).isTrue();
 
     assertThat(revocationRepository.findById(expired.getId()).orElseThrow().getStatus())
         .isEqualTo(RevocationStatus.EXPIRED);
     assertThat(redisTemplate.hasKey(revokedKey(member.getId()))).isFalse();
+    then(revokedMemberRedisStore).should(never()).recordCutoff(anyLong(), any(), any());
+    assertThat(withdrawalTimerCount("redis.record.cutoff")).isEqualTo(writes);
+  }
+
+  private long withdrawalTimerCount(String suffix) {
+    return meterRegistry.find("replant.member.withdrawal." + suffix).timers().stream()
+        .mapToLong(Timer::count)
+        .sum();
   }
 
   @Test

@@ -8,6 +8,8 @@ import com.justcommit.backend.member.auth.infrastructure.repository.TokenRevocat
 import com.justcommit.backend.member.domain.Member;
 import com.justcommit.backend.member.infrastructure.lock.MemberLocker;
 import com.justcommit.backend.member.infrastructure.time.DatabaseClock;
+import com.justcommit.backend.member.withdrawal.infrastructure.metrics.WithdrawalTimers;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -56,11 +58,13 @@ class TokenRevocationServiceTest {
   private RefreshTokenRedisStore refreshTokenRedisStore;
 
   private TokenRevocationService service;
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+  private final WithdrawalTimers timers = new WithdrawalTimers(registry);
 
   @BeforeEach
   void setUp() {
     service = new TokenRevocationService(transactionTemplate, memberLocker, databaseClock, revocationRepository,
-        revocationRecorder, refreshTokenRedisStore, Duration.ofMinutes(30), Duration.ofSeconds(60));
+        revocationRecorder, refreshTokenRedisStore, timers, Duration.ofMinutes(30), Duration.ofSeconds(60));
   }
 
   @Test
@@ -75,6 +79,7 @@ class TokenRevocationServiceTest {
 
     then(revocationRecorder).shouldHaveNoInteractions();
     then(refreshTokenRedisStore).shouldHaveNoInteractions();
+    assertThat(transactionCount("commit_unknown")).isZero();
   }
 
   @Test
@@ -86,6 +91,34 @@ class TokenRevocationServiceTest {
     assertThatThrownBy(() -> service.revoke(MEMBER_ID, RevocationReason.PASSWORD_CHANGED, m -> { }))
         .isInstanceOf(UnexpectedRollbackException.class);
 
+    then(revocationRecorder).shouldHaveNoInteractions();
+  }
+
+  @Test
+  @DisplayName("탈퇴 커밋 중 예외는 기존 불명 예외를 유지하고 commit_unknown을 기록한다")
+  void withdrawalCommitUnknownIsMeasured() {
+    stubBodyReachesFlush();
+    runBodyThenThrow(new TransactionSystemException("커밋 응답 끊김"));
+
+    assertThatThrownBy(() -> service.revoke(MEMBER_ID, RevocationReason.WITHDRAWN, m -> { }))
+        .isInstanceOf(RevocationOutcomeUnknownException.class);
+
+    assertThat(transactionCount("commit_unknown")).isEqualTo(1);
+    assertThat(transactionCount("rolled_back")).isZero();
+    then(revocationRecorder).shouldHaveNoInteractions();
+  }
+
+  @Test
+  @DisplayName("확인된 탈퇴 롤백만 rolled_back으로 기록한다")
+  void withdrawalConfirmedRollbackIsMeasured() {
+    stubBodyReachesFlush();
+    runBodyThenThrow(new UnexpectedRollbackException("롤백됨"));
+
+    assertThatThrownBy(() -> service.revoke(MEMBER_ID, RevocationReason.WITHDRAWN, m -> { }))
+        .isInstanceOf(UnexpectedRollbackException.class);
+
+    assertThat(transactionCount("rolled_back")).isEqualTo(1);
+    assertThat(transactionCount("commit_unknown")).isZero();
     then(revocationRecorder).shouldHaveNoInteractions();
   }
 
@@ -129,9 +162,13 @@ class TokenRevocationServiceTest {
   @DisplayName("보관 여유가 음수면 생성할 때 예외")
   void negativeMarginRejected() {
     assertThatThrownBy(() -> new TokenRevocationService(transactionTemplate, memberLocker, databaseClock,
-        revocationRepository, revocationRecorder, refreshTokenRedisStore,
+        revocationRepository, revocationRecorder, refreshTokenRedisStore, timers,
         Duration.ofMinutes(30), Duration.ofSeconds(-1)))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  private long transactionCount(String outcome) {
+    return registry.get("replant.member.withdrawal.final.transaction").tag("outcome", outcome).timer().count();
   }
 
   // 본문이 saveAndFlush까지 가도록: 회원 잠금 · DB 시각 · 저장
