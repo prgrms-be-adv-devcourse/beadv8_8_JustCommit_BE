@@ -28,7 +28,7 @@ import java.util.Set;
 // market의 종료된 판매자 주문과 settlement의 정산을 sellerOrderId로 비교해 불일치를 기록한다.
 // 돈을 움직이거나 정산을 만들지 않고 찾기만 한다.
 //   1. 기간 [실행 시각 - lookback, 실행 시각 - grace)를 정한다. 최근 grace 안에 끝난 판매자 주문은 다음 회차가 본다
-//   2. 트랜잭션 밖에서 market 정산 대상을 커서로 끝까지 읽는다. 한 페이지라도 실패하거나 응답이 틀리면
+//   2. 트랜잭션 밖에서 market 정산 대상을 커서로 끝까지 읽는다. 한 페이지라도 실패하거나 응답이 틀리면(validate)
 //      비교할 수 없으므로 이번 회차는 아무것도 기록하지 않고 FAILED로 끝낸다
 //   3. 짧은 읽기 전용 트랜잭션으로 market 응답의 정산(기간 조건 없음)과 고아 후보(종료 시각이 같은 기간 안)를 읽는다
 //   4. 판정기로 비교하고, 짧은 트랜잭션 하나로 불일치를 기록한다
@@ -181,7 +181,10 @@ public class SellerOrderReconciliationService {
         return targets;
     }
 
-    // sellerOrderId가 없거나 앞 페이지와 겹치면 커서가 어긋난 것이라 비교하지 않는다 (빠지거나 겹친 행으로 오탐이 나므로)
+    // 응답이 틀리면 비교하지 않는다. 틀린 응답을 비교하면 정산이 맞아도 불일치로 쌓이므로
+    //   sellerOrderId가 없거나 앞 페이지와 겹침: 커서가 어긋나 행이 빠지거나 겹침
+    //   type, 금액, confirmedAt이 없음: market이 늘 채우는 값이 빠진 응답 오류 (데이터 불일치가 아님)
+    // 모르는 type 값은 여기서 막지 않고 판정기가 SETTLEMENT_MISMATCH로 남긴다 (값이 왔는데 정산과 다른 것)
     private static String validate(SettlementTargetClient.Page page, Map<Long, SettlementTarget> fetched) {
         if (page == null || page.items() == null) {
             return "items 없음";
@@ -194,6 +197,29 @@ public class SellerOrderReconciliationService {
             if (fetched.containsKey(item.sellerOrderId()) || !inPage.add(item.sellerOrderId())) {
                 return "sellerOrderId 중복: " + item.sellerOrderId();
             }
+            String missing = missingField(item);
+            if (missing != null) {
+                return missing + " 없음: sellerOrderId=" + item.sellerOrderId();
+            }
+        }
+        return null;
+    }
+
+    private static String missingField(SettlementTarget item) {
+        if (item.type() == null) {
+            return "type";
+        }
+        if (item.saleAmount() == null) {
+            return "saleAmount";
+        }
+        if (item.shippingFee() == null) {
+            return "shippingFee";
+        }
+        if (item.sellerBurdenAmount() == null) {
+            return "sellerBurdenAmount";
+        }
+        if (item.confirmedAt() == null) {
+            return "confirmedAt";
         }
         return null;
     }
