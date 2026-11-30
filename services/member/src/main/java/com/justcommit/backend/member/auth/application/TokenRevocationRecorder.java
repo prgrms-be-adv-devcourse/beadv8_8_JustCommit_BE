@@ -1,9 +1,12 @@
 package com.justcommit.backend.member.auth.application;
 
+import com.justcommit.backend.member.auth.domain.RevocationReason;
 import com.justcommit.backend.member.auth.domain.TokenRevocation;
 import com.justcommit.backend.member.auth.infrastructure.redis.RevokedMemberRedisStore;
 import com.justcommit.backend.member.auth.infrastructure.repository.TokenRevocationRepository;
 import com.justcommit.backend.member.infrastructure.time.DatabaseClock;
+import com.justcommit.backend.member.withdrawal.infrastructure.metrics.WithdrawalTimers;
+import com.justcommit.backend.member.withdrawal.infrastructure.metrics.WithdrawalTimers.Stage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -34,6 +37,7 @@ public class TokenRevocationRecorder {
   private final TokenRevocationRepository revocationRepository;
   private final DatabaseClock databaseClock;
   private final TransactionTemplate transactionTemplate;
+  private final WithdrawalTimers withdrawalTimers;
 
   /**
    * @return true = Redis 기록 확인 (또는 보관 기한이 지나 기록할 필요 없음), false = 기록을 확인하지 못함 (PENDING 유지)
@@ -50,12 +54,26 @@ public class TokenRevocationRecorder {
       return true;
     }
     try {
-      revokedMemberRedisStore.recordCutoff(revocation.getMemberId(), revocation.getCutoffAt(), ttl);
+      recordCutoff(revocation, ttl);
     } catch (RuntimeException e) {
       return fail(revocation, "Redis 기록", e);
     }
     update(revocation.getId(), id -> revocationRepository.markRecorded(id, LocalDateTime.now()));
     return true;
+  }
+
+  private void recordCutoff(TokenRevocation revocation, Duration ttl) {
+    long startedAt = System.nanoTime();
+    String outcome = "error";
+    try {
+      boolean updated = revokedMemberRedisStore.recordCutoff(
+          revocation.getMemberId(), revocation.getCutoffAt(), ttl);
+      outcome = updated ? "updated" : "unchanged";
+    } finally {
+      if (revocation.getReason() == RevocationReason.WITHDRAWN) {
+        withdrawalTimers.record(Stage.REDIS_RECORD_CUTOFF, outcome, System.nanoTime() - startedAt);
+      }
+    }
   }
 
   // 실패 기록은 이 실행이 들고 있는 임대(작업의 nextAttemptAt)가 그대로일 때만 (늦게 끝난 실패가 새 임대를 덮어쓰지 않게)

@@ -24,6 +24,8 @@ import com.justcommit.backend.member.member.application.PasswordChangeService;
 import com.justcommit.backend.member.seller.infrastructure.SellerRepository;
 import com.justcommit.backend.member.withdrawal.domain.MemberWithdrawalRecord;
 import com.justcommit.backend.member.withdrawal.infrastructure.kakao.KakaoAdminClient;
+import com.justcommit.backend.member.withdrawal.infrastructure.metrics.WithdrawalTimers;
+import com.justcommit.backend.member.withdrawal.infrastructure.metrics.WithdrawalTimers.Stage;
 import com.justcommit.backend.member.withdrawal.infrastructure.redis.WithdrawalTokenStore;
 import com.justcommit.backend.member.withdrawal.infrastructure.repository.MemberWithdrawalRecordRepository;
 import lombok.RequiredArgsConstructor;
@@ -66,6 +68,7 @@ public class WithdrawalService {
   private final MemberHmac memberHmac;
   private final DatabaseClock databaseClock;
   private final OutboxPublisher outboxPublisher;
+  private final WithdrawalTimers withdrawalTimers;
 
   // 사전 확인 (화면 안내용, 결과를 저장하지 않음). 활동 중인 회원이 아니면 외부 확인 없이 404
   // 확인 실패(UNAVAILABLE)면 일부 서비스에서 받은 차단 사유도 보여 주지 않고 503
@@ -87,7 +90,7 @@ public class WithdrawalService {
       default -> throw new BusinessException(CommonErrorCode.BAD_REQUEST_DATA);
     };
 
-    requireAllowed(withdrawalCheckService.check(memberId));
+    requireAllowed(checkForWithdrawal(memberId));
 
     boolean unlinked = false;
     if (member.getProvider() == Provider.KAKAO) {
@@ -207,6 +210,22 @@ public class WithdrawalService {
     return memberRepository.findById(memberId)
         .filter(m -> m.getStatus() == MemberStatus.ACTIVE)
         .orElseThrow(() -> new BusinessException(MemberErrorCode.MEMBER_NOT_FOUND));
+  }
+
+  private WithdrawalCheckResult checkForWithdrawal(Long memberId) {
+    long startedAt = System.nanoTime();
+    String outcome = "error";
+    try {
+      WithdrawalCheckResult result = withdrawalCheckService.check(memberId);
+      outcome = switch (result.status()) {
+        case ALLOWED -> "allowed";
+        case BLOCKED -> "blocked";
+        case UNAVAILABLE -> "unavailable";
+      };
+      return result;
+    } finally {
+      withdrawalTimers.record(Stage.PARALLEL_CHECK, outcome, System.nanoTime() - startedAt);
+    }
   }
 
   private static void requireAllowed(WithdrawalCheckResult result) {
