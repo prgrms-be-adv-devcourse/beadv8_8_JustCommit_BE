@@ -38,7 +38,8 @@ public class PurchaseConfirmedEventListener {
                 event.saleAmount(),
                 event.shippingFee(),
                 event.sellerBurdenAmount(),
-                event.itemSummary()
+                event.itemSummary(),
+                event.confirmedAt()
         );
     }
 
@@ -47,7 +48,8 @@ public class PurchaseConfirmedEventListener {
                 event.sellerOrderId(),
                 event.sellerId(),
                 event.sellerBurdenAmount(),
-                event.itemSummary()
+                event.itemSummary(),
+                event.returnedAt()
         );
     }
 }
