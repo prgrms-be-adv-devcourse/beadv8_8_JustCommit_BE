@@ -1,7 +1,7 @@
 # 관측 (로그 · 지표 · 알림)
 
 > 언제 읽나: 로그 형식, 추적, 대시보드, 알림을 다룰 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: Miro 16, 노션 「정책 정리」 10.10, ADR 0008 · 0027 · 0034 · 0035
+> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro 16, 노션 「정책 정리」 10.10, ADR 0008 · 0027 · 0034 · 0035
 
 ## 구성
 
@@ -56,6 +56,9 @@
 | 정산 대사 불일치 | 미해결 대사 불일치 1건 이상 (`max(settlement_reconciliation_mismatches) > 0`). settlement가 수집 때마다 DB에서 셈, DB를 못 읽으면 NaN → [해결 처리](../flows/confirm-settlement.md#정산-대사) | 상태 기준 1번, 반복 1시간 |
 | 정산 대사 실행 실패 | 1시간 안에 `FAILED`(모든 배치 실패 또는 예외로 중단) 또는 `PARTIAL`(일부 배치를 payment 조회 실패로 건너뜀) 실행이 1번 이상 (`sum(increase(settlement_reconciliation_runs_total{result=~"failed\|partial"}[1h])) > 0`). 원인은 `settlement_reconciliation_run`과 settlement 로그 | 즉시 |
 | 정산 대사 미실행 | 마지막 `SUCCEEDED` 실행이 끝난 지 25시간 초과 (성공 이력이 없으면 배포 시각인 `BASELINE` 행 기준) (`time() - max(settlement_reconciliation_last_success_timestamp_seconds) > 90000`). 정상이면 매일 09:40에 성공하므로 다음 날 09:00 부팅 때 약 23시간 20분. 마지막 성공 시각은 `settlement_reconciliation_run`에서 읽어 재시작해도 0이 되지 않음. 배포 직후에는 `BASELINE` 행(배포 시각) 기준이라 첫 09:40 실행 전에는 울리지 않고, 배포 뒤 25시간 안에 한 번도 성공하지 못하면 울림. 기준 행도 없거나(운영자가 테이블을 비움) DB를 못 읽으면 NaN이라 울리지 않음(한계). `custom.settlement.reconciliation.enabled=false`로 끄면 울림(의도), EC2를 하루 넘게 꺼 두면 켠 뒤 09:40 실행 전까지 울릴 수 있음 | 상태 기준 1번, 반복 1시간 |
+| 판매자 주문 대사 불일치 | 미해결 판매자 주문 대사 불일치 1건 이상 (`max(seller_order_reconciliation_mismatches) > 0`). settlement가 수집 때마다 DB에서 셈, DB를 못 읽으면 NaN → [해결 처리](../flows/confirm-settlement.md#판매자-주문-대사) | 상태 기준 1번, 반복 1시간 |
+| 판매자 주문 대사 실행 실패 | 1시간 안에 `FAILED`(market 조회 실패로 기록 없음, 또는 예외로 중단) 실행이 1번 이상 (`sum(increase(seller_order_reconciliation_runs_total{result="failed"}[1h])) > 0`). 원인은 `seller_order_reconciliation_run`과 settlement 로그 | 즉시 |
+| 판매자 주문 대사 미실행 | 마지막 `SUCCEEDED` 실행이 끝난 지 25시간 초과 (성공 이력이 없으면 배포 시각인 `BASELINE` 행 기준) (`time() - max(seller_order_reconciliation_last_success_timestamp_seconds) > 90000`). 기준 시각을 읽는 방법과 한계는 정산 대사 미실행과 같음. `custom.settlement.seller-order-reconciliation.enabled=false`로 끄면 울림(의도) | 상태 기준 1번, 반복 1시간 |
 | `REVIEW_REQUIRED` | 결제 확인 필요 주문 1건 이상 (`max(market_orders_review_required) > 0`) → [처리 순서](payment-review-runbook.md) | 상태 기준 1번, 반복 1시간 |
 | 카카오 연결 해제 웹훅 저장 실패 | 5분 동안 수신 기록 저장 실패 1건 이상 (`sum by (service) (increase(replant_kakao_unlink_receive_failures_total[5m])) > 0`). 200으로 응답해 5xx 알림에 안 잡히고 카카오가 다시 보내지 않음 → [대응](../flows/signup-and-replica.md#운영-알림과-대응) | 즉시 |
 | 카카오 연결 해제 웹훅 처리 멈춤 | 재시도를 다 쓴 `FAILED` 기록 1건 이상 (`max by (service) (replant_kakao_unlink_failed) > 0`). member가 수집 때마다 DB에서 세고, 여러 인스턴스가 같은 DB를 보므로 `max`. DB를 못 읽으면 NaN(배송 지연 지표와 같은 방식, `noDataState: OK`). NaN은 데이터 없음으로 보지 않을 수 있어 이미 울린 알림이 해소로 바뀔 수 있음(한계) → [대응](../flows/signup-and-replica.md#운영-알림과-대응) | 상태 기준 1번, 반복 1시간 |
