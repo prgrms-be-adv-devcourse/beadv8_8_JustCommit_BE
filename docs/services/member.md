@@ -1,7 +1,7 @@
 # member 서비스
 
 > 언제 읽나: member 서비스 코드를 고치거나, 이 서비스가 무엇을 갖고 누구와 통신하는지 확인할 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-24 · 관련: Miro 5 · 6, A1, 노션 기획안 「MSA 분리 지점」
+> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro 5 · 6, A1, 노션 기획안 「MSA 분리 지점」
 
 ## 하는 일
 
@@ -42,7 +42,7 @@
 
 | 대상 | 용도 | 상태 |
 |---|---|---|
-| market · payment · settlement | 탈퇴 확인 (병렬, Fail-closed): `GET /internal/v1/{orders, payments, settlements}/members/{memberId}/withdrawalCheck`, 공통 응답 `hasWithdrawalBlocker` · `blockingReasons` · `details`, 결과 `ALLOWED` · `BLOCKED` · `UNAVAILABLE` (탈퇴는 `ALLOWED`일 때만) | ✅ member 클라이언트 · 결과 취합 구현 · ⬜ 실제 서비스 연동 (market #278 · payment #329 · settlement #441) |
+| market · payment · settlement | 탈퇴 확인 (병렬, Fail-closed): `GET /internal/v1/{orders, payments, settlements}/members/{memberId}/withdrawalCheck`, 공통 응답 `hasWithdrawalBlocker` · `blockingReasons` · `details`, 결과 `ALLOWED` · `BLOCKED` · `UNAVAILABLE` (탈퇴는 `ALLOWED`일 때만) | ✅ member 클라이언트 · 결과 취합 구현 · ✅ 실제 서비스 연동 (market #278 · payment #329 · settlement #441, 확인: [탈퇴 측정 기록](../../perf/withdrawal/README.md) #531) |
 
 카카오 외부 API (내부 서비스가 아님): 연결 해제(어드민 키 + 회원번호, 실패하면 탈퇴 막음, 이미 해제된 회원의 `-101`은 성공 처리, #407) · 연결 상태 조회(웹훅 비동기 처리, 200이면 연결됨 · 400 + `-101`이면 끊김 · 그 밖은 재시도, #422) → [탈퇴 흐름](../flows/signup-and-replica.md#탈퇴)
 
