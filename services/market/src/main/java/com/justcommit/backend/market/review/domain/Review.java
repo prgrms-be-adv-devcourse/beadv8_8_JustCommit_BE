@@ -94,22 +94,18 @@ public class Review extends BaseTimeEntity {
     this.tags.addAll(tags);
   }
 
-  // 작성 기한: 구매 확정 시각 + 작성 기간
   public static LocalDateTime writableUntil(LocalDateTime confirmedAt) {
     return confirmedAt.plus(WRITE_PERIOD);
   }
 
-  // 작성 기간 안인지: 지금 < 구매 확정 시각 + 작성 기간
   public static boolean isWithinWritePeriod(LocalDateTime confirmedAt, LocalDateTime now) {
     return now.isBefore(writableUntil(confirmedAt));
   }
 
-  // 삭제 기한: 리뷰 작성 시각 + 삭제 기간. 내 리뷰 목록의 deletableUntil
   public LocalDateTime deletableUntil() {
     return getCreatedAt().plus(DELETE_PERIOD);
   }
 
-  // 삭제 기간 안인지: 지금 < 리뷰 작성 시각 + 삭제 기간 (정확히 72시간째부터 지울 수 없다)
   public boolean isWithinDeletePeriod(LocalDateTime now) {
     return now.isBefore(deletableUntil());
   }
@@ -131,7 +127,7 @@ public class Review extends BaseTimeEntity {
     return stripped;
   }
 
-  // 요청의 생략 · null은 4번 커밋의 요청 DTO가 빈 목록으로 바꿔 넘긴다. 여기서는 목록 자체가 없으면 거절한다.
+  // 요청의 생략 · null은 요청 DTO(ReviewCreateRequest)가 빈 목록으로 바꿔 넘긴다. 여기서는 목록 자체가 없으면 거절한다.
   // Set으로 받으면 중복이 조용히 사라지므로 List로 받아 중복을 거절한다
   private static void validateTags(List<ReviewTag> tags) {
     if (tags == null) {

@@ -213,9 +213,7 @@ public class ReviewReadService {
 
   // 판매자 리뷰 집계 (#583). 평균 · 전체 수 · 별점별 개수는 태그와 조인하지 않은 별점별 집계 하나에서 계산해
   // 태그가 여러 개인 리뷰도 한 번만 들어간다. 태그별 개수는 따로 센다
-  // 별점 집계와 태그 집계를 두 쿼리로 읽으므로 REPEATABLE_READ로 같은 시점의 데이터를 본다 (#722).
-  // 기본(READ_COMMITTED)은 쿼리마다 새로 읽어, 두 쿼리 사이에 리뷰가 작성 · 삭제되면 한 응답 안의 숫자가 어긋난다
-  // (예: reviewCount 0인데 tagCounts에 1건). 읽기 전용이라 PostgreSQL에서 직렬화 실패는 나지 않는다
+  // 두 집계를 다른 쿼리로 읽으므로 REPEATABLE_READ로 같은 시점의 데이터를 본다 (#722, 읽기 전용이라 직렬화 실패 없음)
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public ReviewSummaryResponse summary(Long sellerId) {
     Map<BigDecimal, Long> countsByRating = new TreeMap<>(); // BigDecimal compareTo로 비교 (5.0과 5.00을 같게)
