@@ -144,8 +144,9 @@ class SignupServiceTest {
     assertThat(savedAddress.getAddress2()).isEqualTo(ADDRESS2);
     assertThat(savedAddress.getAddressName()).isEqualTo(ADDRESS_NAME);
 
-    // then: 인증 완료 기록 삭제
-    then(verificationStore).should().deleteVerified(EmailPurpose.SIGNUP, EMAIL);
+    // then: 인증 완료 기록은 확인만 하고 지우지 않음 (TTL로 사라짐, 가입된 이메일은 중복 검사가 막음)
+    then(verificationStore).should().isVerified(EmailPurpose.SIGNUP, EMAIL);
+    then(verificationStore).shouldHaveNoMoreInteractions();
 
     // then: 다른 서비스에 가입을 알림 (판매자 아님)
     then(outboxPublisher).should().publish(new MemberCreated(1L, NICKNAME, "MEMBER", false));
@@ -164,7 +165,8 @@ class SignupServiceTest {
             .isInstanceOf(RuntimeException.class)
             .hasMessage("address save failed");
 
-    then(verificationStore).should(never()).deleteVerified(any(), anyString());
+    then(verificationStore).should().isVerified(EmailPurpose.SIGNUP, EMAIL);
+    then(verificationStore).shouldHaveNoMoreInteractions();
   }
 
   @Test
@@ -273,7 +275,6 @@ class SignupServiceTest {
             .isEqualTo(MemberErrorCode.DUPLICATE_NICKNAME);
 
     then(addressRepository).shouldHaveNoInteractions();
-    then(verificationStore).should(never()).deleteVerified(any(), anyString());
   }
 
   @Test

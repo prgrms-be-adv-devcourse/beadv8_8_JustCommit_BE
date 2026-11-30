@@ -36,7 +36,9 @@ public class SignupService {
   private final RejoinRestriction rejoinRestriction;
   private final OutboxPublisher outboxPublisher;
 
-  // 회원가입: 이메일 인증 확인 → 중복 검사 → 회원 저장 → 기본 배송지 저장 → 인증 완료 상태 삭제
+  // 회원가입: 이메일 인증 확인 → 중복 검사 → 회원 저장 → 기본 배송지 저장
+  // 인증 완료 기록(Redis)은 가입 후에도 지우지 않는다 (#720). 지우면 커밋이 실패했을 때 가입은 롤백되는데 인증만 사라진다.
+  // 남겨 둬도 가입된 이메일은 중복 검사 · UNIQUE가 막고, 기록은 TTL(30분)이 지나면 사라진다
   @Transactional
   public SignupResult signup(SignupCommand command) {
     String email = MemberEmail.normalize(command.email());
@@ -96,7 +98,6 @@ public class SignupService {
     // 4. 다른 서비스에 가입을 알림 (같은 트랜잭션에 저장, 커밋된 뒤에만 발행). 가입 직후는 판매자가 아님
     outboxPublisher.publish(MemberCreated.from(member, false));
 
-    verificationStore.deleteVerified(EmailPurpose.SIGNUP, email);  // 같은 인증으로 다시 가입x
     return new SignupResult(member.getId(), member.getNickname());
   }
 

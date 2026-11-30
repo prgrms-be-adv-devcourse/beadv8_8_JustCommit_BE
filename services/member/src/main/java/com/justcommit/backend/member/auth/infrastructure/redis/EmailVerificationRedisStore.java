@@ -204,7 +204,7 @@ public class EmailVerificationRedisStore {
     };
   }
 
-  // ===== 인증 완료 (목적별, 가입은 SIGNUP만 확인 · 삭제) =====
+  // ===== 인증 완료 (목적별, 가입은 SIGNUP만 확인. 삭제하지 않고 TTL로 사라짐) =====
 
   public void saveVerified(EmailPurpose purpose, String email, Duration ttl) {
     redisTemplate.opsForValue().set(key(VERIFIED_KEY, purpose, email), "true", ttl);
@@ -212,10 +212,6 @@ public class EmailVerificationRedisStore {
 
   public boolean isVerified(EmailPurpose purpose, String email) {
     return Boolean.TRUE.equals(redisTemplate.hasKey(key(VERIFIED_KEY, purpose, email)));
-  }
-
-  public void deleteVerified(EmailPurpose purpose, String email) {
-    redisTemplate.delete(key(VERIFIED_KEY, purpose, email));
   }
 
   // 남은 밀리초를 초로 올림, 최소 1초 (만료 시각이 없거나 막 사라진 경우도 1초)
