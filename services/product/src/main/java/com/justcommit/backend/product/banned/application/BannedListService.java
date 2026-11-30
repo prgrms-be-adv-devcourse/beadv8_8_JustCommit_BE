@@ -32,6 +32,11 @@ public class BannedListService {
         return matchers().scientific().match(candidate);
     }
 
+    // 학명의 속에 금지 품종이 있는지 (속 단위 대조, #704)
+    public boolean hasBannedSpeciesInGenus(String scientificName) {
+        return matchers().scientific().hasEntryInGenus(scientificName);
+    }
+
     // 제목 · 설명을 금지 품종 한글 이름 · 별칭 · 금지어와 대조
     public BannedTextMatcher.Match matchText(String title, String description) {
         return matchers().text().match(title, description);

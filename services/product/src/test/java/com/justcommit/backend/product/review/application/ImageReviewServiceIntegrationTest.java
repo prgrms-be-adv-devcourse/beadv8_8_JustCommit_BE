@@ -21,6 +21,7 @@ import com.justcommit.backend.product.review.domain.Candidate;
 import com.justcommit.backend.product.review.domain.ImageReview;
 import com.justcommit.backend.product.review.domain.PlantIdentification;
 import com.justcommit.backend.product.review.domain.ReviewVerdict;
+import com.justcommit.backend.product.review.domain.SecondOpinionCandidate;
 import com.justcommit.backend.product.review.domain.enums.ManualReason;
 import com.justcommit.backend.product.review.domain.enums.RejectReason;
 import com.justcommit.backend.product.review.domain.enums.ReviewDecision;
@@ -163,6 +164,7 @@ class ImageReviewServiceIntegrationTest {
     @MockitoBean ImageReader imageReader;
     @MockitoBean ModerationClient moderationClient;
     @MockitoBean PlantIdentifier plantIdentifier;
+    @MockitoBean SecondOpinionIdentifier secondOpinionIdentifier;
     @MockitoBean OutboxPublisher outboxPublisher;
 
     private Species species;
@@ -338,12 +340,100 @@ class ImageReviewServiceIntegrationTest {
     @Test
     @DisplayName("관리자 확인: 1순위가 판매자 품종과 속이 다르면 SPECIES_MISMATCH (1순위 학명 기록)")
     void manualSpeciesMismatch() {
+        identifyAs("Pachira aquatica", 0.9);   // 천남성과가 아닌 품종 (#704 천남성과 일치는 통과)
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertManual(product, ManualReason.SPECIES_MISMATCH, "Pachira aquatica");
+        verify(secondOpinionIdentifier, never()).identify(anyList());   // 키가 없으면 2차 확인을 부르지 않음
+    }
+
+    @Test
+    @DisplayName("#704 천남성과 일치: 몬스테라를 스킨답서스로 봐도 통과 → ACTIVE")
+    void araceaeApproved() {
         identifyAs("Epipremnum aureum", 0.9);
         Product product = register("몬스테라 팝니다", null);
 
         imageReviewService.review(product.getId(), 0);
 
-        assertManual(product, ManualReason.SPECIES_MISMATCH, "Epipremnum aureum");
+        assertThat(reload(product).getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        assertThat(reviewOf(product, 0).getDecision()).isEqualTo(ReviewDecision.APPROVED);
+    }
+
+    @Test
+    @DisplayName("#704 품종 불일치 2차 확인: Pl@ntNet 1순위가 판매자 품종이면 통과, 엔진 결과에 Pl@ntNet 후보 기록")
+    void secondOpinionApproves() {
+        identifyAs("Pachira aquatica", 0.9);
+        given(secondOpinionIdentifier.isConfigured()).willReturn(true);
+        given(secondOpinionIdentifier.identify(anyList()))
+                .willReturn(List.of(new SecondOpinionCandidate("Monstera deliciosa", 0.62)));
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertThat(reload(product).getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        ImageReview review = reviewOf(product, 0);
+        assertThat(review.getDecision()).isEqualTo(ReviewDecision.APPROVED);
+        assertThat(review.getEngineResult()).contains("secondOpinion").contains("Monstera deliciosa");
+    }
+
+    @Test
+    @DisplayName("#704 2차 확인이 다른 품종을 답하면 관리자 확인 그대로 (SPECIES_MISMATCH)")
+    void secondOpinionDisagrees() {
+        identifyAs("Pachira aquatica", 0.9);
+        given(secondOpinionIdentifier.isConfigured()).willReturn(true);
+        given(secondOpinionIdentifier.identify(anyList()))
+                .willReturn(List.of(new SecondOpinionCandidate("Pachira glabra", 0.5)));
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertManual(product, ManualReason.SPECIES_MISMATCH, "Pachira aquatica");
+    }
+
+    @Test
+    @DisplayName("#704 2차 확인이 실패해도 엔진 오류로 재처리하지 않고 관리자 확인 그대로")
+    void secondOpinionFailureKeepsManual() {
+        identifyAs("Pachira aquatica", 0.9);
+        given(secondOpinionIdentifier.isConfigured()).willReturn(true);
+        willThrow(new ReviewEngineException("Pl@ntNet 요청 실패: 429")).given(secondOpinionIdentifier).identify(anyList());
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertManual(product, ManualReason.SPECIES_MISMATCH, "Pachira aquatica");
+        assertThat(reviewOf(product, 0).getNextRetryAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("#704 2차 확인이 검수 시간 상한을 넘겨 돌아오면 판매자 품종을 지지해도 관리자 확인 그대로")
+    void secondOpinionAfterDeadlineKeepsManual() {
+        identifyAs("Pachira aquatica", 0.9);
+        given(secondOpinionIdentifier.isConfigured()).willReturn(true);
+        given(secondOpinionIdentifier.identify(anyList())).willAnswer(invocation -> {
+            clock.advance(ImageReviewService.REVIEW_TIME_BUDGET.plusSeconds(1));   // 호출 중에 상한을 넘김
+            return List.of(new SecondOpinionCandidate("Monstera deliciosa", 0.62));
+        });
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertManual(product, ManualReason.SPECIES_MISMATCH, "Pachira aquatica");
+        assertThat(reviewOf(product, 0).getNextRetryAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("#704 품종이 맞으면 2차 확인을 부르지 않음")
+    void secondOpinionOnlyOnMismatch() {
+        identifyAs(MONSTERA, 0.95);
+        given(secondOpinionIdentifier.isConfigured()).willReturn(true);
+        Product product = register("몬스테라 팝니다", null);
+
+        imageReviewService.review(product.getId(), 0);
+
+        assertThat(reload(product).getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        verify(secondOpinionIdentifier, never()).identify(anyList());
     }
 
     @Test

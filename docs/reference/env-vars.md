@@ -45,6 +45,7 @@
 | `AWS_REGION` · S3 버킷 | product | 사진 업로드 (자격 증명은 EC2 IAM 역할) |
 | `OPENAI_API_KEY` | product | OpenAI Moderation (사진 · 글 유해 검사). 없으면 검수가 관리자 확인으로 |
 | `ANTHROPIC_API_KEY` | product | Claude Haiku 식물 식별. 없으면 검수가 관리자 확인으로 |
+| `PLANTNET_API_KEY` | product | 🟨 Pl@ntNet 품종 불일치 2차 확인 (#704). 없으면 건너뛰고 관리자 확인 그대로 |
 | `GF_SECURITY_ADMIN_PASSWORD` · `SLACK_WEBHOOK_URL` | Grafana (데이터 서버 `~/secrets/grafana.env`) | Grafana 관리자 비밀번호 · 알림을 보낼 Slack 채널 웹훅. 웹훅이 없으면 Grafana는 뜨고 알림 전송만 실패 |
 | `DATA_SOURCE_PASS` | postgres-exporter (데이터 서버 `~/secrets/postgres-exporter.env`) | 읽기 전용 감시 계정 `monitoring`(`pg_monitor`) 비밀번호 |
 | `OPENAI_API_KEY` | ai-service | 외부 임베딩 (OpenAI). 없어도 앱은 뜨고 임베딩 호출만 실패 |

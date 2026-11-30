@@ -96,6 +96,7 @@
 | 반려 | `REJECTED` | 검수 실패, 거절 (상품) | 검수에서 떨어진 상품. 사유 코드가 붙음 | [사진 검수](flows/image-review.md) |
 | 관리자 확인 | – | 수동 검수, 사람 확인 (검수) | 자동 판정이 애매해 관리자가 통과 · 반려를 정하는 것 | [사진 검수](flows/image-review.md#관리자-수동-검수) |
 | 이의 신청 | – | 재심사 요청 | 자동 반려가 틀렸을 때 수정 없이 관리자 확인을 요청하는 것 | [사진 검수](flows/image-review.md) |
+| 2차 확인 | `SecondOpinionJudge` · `SecondOpinionIdentifier` | 두 번째 의견, 보조 식별 | 🟨 Haiku 판정이 품종 불일치일 때 Pl@ntNet으로 한 번 더 식별해 판매자 품종을 지지하면 통과시키는 것 (#704) | [사진 검수](flows/image-review.md) |
 | 검수 버전 | `review_version` | – | 수정할 때마다 올라가 오래된 검수 결과를 무시하게 하는 번호 | [사진 검수](flows/image-review.md) |
 | 상품 버전 | `version` (`PRODUCT`) · `productVersion` (이벤트) | – | 상품 행을 바꿀 때마다 +1 하는 번호. 받는 쪽이 오래된 상품 이벤트를 버리는 기준 (봉투 `version` · 검수 버전과 다름) | [ADR 0021](decisions/0021-product-event-payload-ai-snapshot.md) |
 | 품종 · 별칭 | `SPECIES` · `SPECIES_ALIAS` | 식물 종류, 유통명 | 상품이 속한 식물 종류와 그 다른 이름 | [product](services/product.md) |

@@ -6,6 +6,7 @@ import com.justcommit.backend.product.review.domain.enums.ManualReason;
 import com.justcommit.backend.product.review.domain.enums.RejectReason;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 
 // 「결과별 처리」 표 (docs/flows/image-review.md). 위에서부터 처음 해당하는 줄에서 정해진다
@@ -16,6 +17,16 @@ public final class ReviewJudge {
     public static final double BANNED_CONFIDENCE = 0.7;   // 1순위 금지 품종을 바로 반려하는 확신도
     public static final double MIN_CONFIDENCE = 0.3;      // 이보다 낮은 후보는 믿지 않음
     public static final double LOWER_BANNED_CONFIDENCE = 0.1;   // 2 · 3순위 금지 후보를 의심하는 최소 확신도
+    public static final double LOWER_MATCH_CONFIDENCE = 0.1;    // 2 · 3순위 후보로 판매자 품종을 인정하는 최소 확신도
+
+    // 천남성과(Araceae) 속 (#704). 판매자 품종과 1순위가 둘 다 여기 있으면 품종 불일치 대신 통과
+    // 11/29 실측: 몬스테라 → 스킨답서스 · 필로덴드론, 알로카시아 → 싱고니움 · 칼라디움 등 25건이 Haiku가 같은 과 안에서 헷갈린 것
+    // 금지 목록에 천남성과 속이 없어 위장 신규 통과 0. 같은 과 전체로 넓히면 난초과 위장 3건이 통과해 이 과만 둠
+    // 금지 목록에 천남성과 속(예: 천남성 Arisaema)이 들어오면 이 규칙을 다시 볼 것
+    static final Set<String> ARACEAE_GENERA = Set.of(
+            "monstera", "epipremnum", "philodendron", "thaumatophyllum", "alocasia", "colocasia", "syngonium",
+            "caladium", "anthurium", "spathiphyllum", "zamioculcas", "aglaonema", "dieffenbachia", "scindapsus",
+            "rhaphidophora", "xanthosoma");
 
     private final Function<String, ScientificNameMatcher.Match> bannedLookup;   // 학명 → 금지 목록 대조
     private final SpeciesMatcher speciesMatcher;
@@ -78,8 +89,9 @@ public final class ReviewJudge {
         if (top == null || top.confidence() < MIN_CONFIDENCE) {
             return ReviewVerdict.manual(ManualReason.LOW_CONFIDENCE, null);
         }
-        // 10 · 11) 품종 일치 → 통과, 불일치 → 관리자 확인
-        if (speciesMatcher.matches(top, seller.scientificName())) {
+        // 10 · 11) 품종 일치(1순위, 또는 2 · 3순위 0.1 이상) → 통과, 불일치 → 관리자 확인
+        if (speciesMatcher.matches(top, seller.scientificName()) || sellerInLowerCandidates(plant, seller)
+                || bothAraceae(top, seller)) {
             return ReviewVerdict.approve();
         }
         return ReviewVerdict.manual(ManualReason.SPECIES_MISMATCH, top.scientificName());
@@ -119,6 +131,28 @@ public final class ReviewJudge {
             }
         }
         return null;
+    }
+
+    // 2 · 3순위 후보(확신도 0.1 이상)가 판매자 품종과 속까지 같은지
+    // 11/27 실판매 실측(#677): 품종 불일치 63건 중 15건은 판매자 품종이 2 · 3순위에 있었고, 그중 0.1 미만(0.04~0.08)은
+    // 금지 후보처럼 습관적으로 붙인 것이라 인정하지 않음. 금지 후보는 7줄에서 먼저 걸러지므로 여기까지 오면 금지 의심은 없음
+    private boolean sellerInLowerCandidates(PlantIdentification plant, SellerSpecies seller) {
+        List<Candidate> candidates = plant.candidates();
+        for (int i = 1; i < candidates.size(); i++) {
+            Candidate c = candidates.get(i);
+            if (c.confidence() >= LOWER_MATCH_CONFIDENCE && speciesMatcher.matches(c, seller.scientificName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 판매자 품종과 1순위가 둘 다 천남성과인지 (#704). 금지 후보는 7줄에서 먼저 걸러짐
+    private static boolean bothAraceae(Candidate top, SellerSpecies seller) {
+        String sellerGenus = SpeciesMatcher.genus(seller.scientificName());
+        String topGenus = SpeciesMatcher.genus(top.scientificName());
+        return sellerGenus != null && topGenus != null   // Set.of는 null을 물으면 예외
+                && ARACEAE_GENERA.contains(sellerGenus) && ARACEAE_GENERA.contains(topGenus);
     }
 
     // 1순위 금지 품종이 판매자가 고른 품종과 같은 속인지 (「기타」면 아님)

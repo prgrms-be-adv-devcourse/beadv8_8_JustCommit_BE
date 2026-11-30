@@ -24,7 +24,7 @@ DOMAIN=replant.kro.kr
 
 EXTERNAL_KEYS="KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_ADMIN_KEY KAKAO_APP_ID MAIL_USERNAME MAIL_PASSWORD TOSS_SECRET_KEY S3_BUCKET_NAME S3_PUBLIC_BASE_URL"
 # 없어도 앱은 뜬다 (product 검수는 관리자 확인으로, ai 임베딩 호출만 실패). 없으면 줄 자체를 쓰지 않는다
-OPTIONAL_KEYS="OPENAI_API_KEY ANTHROPIC_API_KEY"
+OPTIONAL_KEYS="OPENAI_API_KEY ANTHROPIC_API_KEY PLANTNET_API_KEY"
 
 NO_CREATE=0
 case "${1:-}" in
@@ -136,6 +136,7 @@ write() { cat > "$S/$1.env"; chmod 600 "$S/$1.env"; echo "  작성: $1.env"; }
   echo "OPENSEARCH_URL=http://$DATA_IP:9200"   # 상품 검색 (#484) · 데이터 서버 replant-opensearch (#532)
   opt OPENAI_API_KEY
   opt ANTHROPIC_API_KEY
+  opt PLANTNET_API_KEY   # 품종 불일치 2차 확인 (#704). 없으면 건너뜀 (관리자 확인 그대로)
 } | write product
 
 {

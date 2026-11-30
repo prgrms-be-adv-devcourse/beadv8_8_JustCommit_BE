@@ -5,12 +5,10 @@ import com.justcommit.backend.product.banned.application.BannedListService;
 import com.justcommit.backend.product.config.ClockConfig;
 import com.justcommit.backend.product.image.application.ImageData;
 import com.justcommit.backend.product.review.application.ReviewEngineException;
+import com.justcommit.backend.product.review.ReviewCalibrationSupport.EngineRecord;
 import com.justcommit.backend.product.review.application.ReviewJudgeProvider;
-import com.justcommit.backend.product.review.domain.Candidate;
-import com.justcommit.backend.product.review.domain.ModerationResult;
 import com.justcommit.backend.product.review.domain.PlantIdentification;
 import com.justcommit.backend.product.review.domain.ReviewVerdict;
-import com.justcommit.backend.product.review.domain.SellerSpecies;
 import com.justcommit.backend.product.review.infrastructure.HaikuPlantIdentifier;
 import com.justcommit.backend.product.review.infrastructure.OpenAiModerationClient;
 import com.justcommit.backend.product.species.domain.Species;
@@ -36,7 +34,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,7 +49,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 // species = 판매자가 고른 품종 이름(V4 품종 이름 또는 학명, "기타"면 기타), expected = 기대 결과(APPROVED · REJECTED · MANUAL, | 로 여러 개)
 // samples.csv가 없으면 실험 폴더를 그대로 읽음: 3차(드라이브 plant-test-v3: photos/ + labels_v3.csv)
 // 또는 실판매(심폴 plant-test-simpol: photos/ + labels_simpol.csv, 상품 제목도 글 검사에 넣음)
-// 결과는 콘솔 표와 build/review-calibration.csv (확신도 · 후보 · 판정 · 기대와 일치 여부)
+// 결과: 묶음별 결과 · 사유 요약(콘솔), build/review-calibration.csv (사진별 후보 · 확신도 · 판정 · 기대와 일치 여부),
+//   build/review-engine-results.jsonl (엔진 결과 원본, REVIEW_ENGINE_OUT으로 경로 변경) → ReviewReplayTest로 API 호출 없이 다시 판정
 @DataJpaTest
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -87,16 +85,13 @@ class LiveReviewCalibrationTest {
                 .collect(Collectors.toMap(Species::getName, Species::getScientificName, (a, b) -> a));
         List<String> bannedNames = bannedListService.promptNames();
 
-        List<String> out = new ArrayList<>();
-        out.add("images,species,expected,top1,top1_confidence,top2,top3,plant,sale_form,decision,reason,detail,match");
-        int total = 0;
-        int matched = 0;
-
+        List<EngineRecord> records = new ArrayList<>();
         for (String[] row : readSamples(dir)) {
             String imagesCol = row[0];
             String speciesName = row[1];
             String expected = row[2];
             String title = row[3];
+            String group = row[4];
             Path photoDir = Files.isDirectory(dir.resolve("photos")) ? dir.resolve("photos") : dir;
 
             List<ImageData> images = new ArrayList<>();
@@ -106,58 +101,33 @@ class LiveReviewCalibrationTest {
                 images.add(new ImageData(Files.readAllBytes(p), type));
             }
 
-            boolean imageFlagged = false;
-            boolean textFlagged;
-            PlantIdentification plant;
             try {
+                boolean imageFlagged = false;
                 for (ImageData image : images) {
                     imageFlagged |= moderation.isImageFlagged(image);
                 }
-                textFlagged = !title.isEmpty() && moderation.isTextFlagged(title);
-                plant = haiku.identify(images, bannedNames);
+                boolean textFlagged = !title.isEmpty() && moderation.isTextFlagged(title);
+                PlantIdentification plant = haiku.identify(images, bannedNames);
+                records.add(EngineRecord.of(imagesCol, group, speciesName, expected, title, imageFlagged, textFlagged, plant));
             } catch (ReviewEngineException e) {
                 // 한 건 실패로 전체를 멈추지 않고 기록만 (재처리 대상인 엔진 오류)
-                total++;
-                out.add(String.join(",", imagesCol, speciesName, expected, "", "", "", "", "", "",
-                        "ENGINE_ERROR", "", e.getMessage().replace(',', ' '), "X"));
-                continue;
+                records.add(EngineRecord.error(imagesCol, group, speciesName, expected, title,
+                        e.getMessage().replace(',', ' ')));
             }
-
-            // 한글 품종 이름이면 학명으로 바꾸고, 아니면 학명으로 그대로 씀 (실험 라벨은 학명)
-            SellerSpecies seller = "기타".equals(speciesName) || "OTHER".equalsIgnoreCase(speciesName)
-                    ? SellerSpecies.otherSpecies()
-                    : SellerSpecies.of(scientificByName.getOrDefault(speciesName, speciesName));
-            ReviewVerdict verdict = judgeProvider.get().judge(new ModerationResult(imageFlagged, textFlagged), plant,
-                    bannedListService.matchText(title, ""), seller);
-
-            Function<Integer, String> cand = i -> i < plant.candidates().size()
-                    ? describe(plant.candidates().get(i)) : "";
-            String reason = verdict.rejectReason() != null ? verdict.rejectReason().name()
-                    : verdict.manualReason() != null ? verdict.manualReason().name() : "";
-            boolean ok = expected.isEmpty() || List.of(expected.split("\\|")).contains(verdict.decision().name());
-            total++;
-            if (ok) {
-                matched++;
-            }
-            Candidate top = plant.candidates().isEmpty() ? null : plant.candidates().get(0);
-            out.add(String.join(",", imagesCol, speciesName, expected,
-                    top == null ? "" : top.scientificName(),
-                    top == null ? "" : String.format("%.2f", top.confidence()),
-                    cand.apply(1), cand.apply(2), String.valueOf(plant.plant()),
-                    plant.saleForm() == null ? "" : plant.saleForm().name(),
-                    verdict.decision().name(), reason, verdict.detail() == null ? "" : verdict.detail().replace(',', ' '),
-                    ok ? "O" : "X"));
         }
 
-        Path result = Path.of("build", "review-calibration.csv");
-        Files.createDirectories(result.getParent());
-        Files.write(result, out, StandardCharsets.UTF_8);
-        System.out.println("\n=== 사진 검수 기준값 실측 (" + matched + "/" + total + " 기대와 일치) ===");
-        out.forEach(System.out::println);
-        System.out.println("결과 파일: " + result.toAbsolutePath());
+        // 엔진 결과를 먼저 저장 → 규칙을 바꿀 때는 ReviewReplayTest로 다시 판정만
+        Path engineOut = Path.of(System.getenv().getOrDefault("REVIEW_ENGINE_OUT", "build/review-engine-results.jsonl"));
+        ReviewCalibrationSupport.writeRecords(engineOut, records);
+        System.out.println("엔진 결과: " + engineOut.toAbsolutePath());
+
+        List<ReviewVerdict> verdicts = records.stream()
+                .map(r -> ReviewCalibrationSupport.judge(judgeProvider.get(), bannedListService, scientificByName, r))
+                .toList();
+        ReviewCalibrationSupport.report("사진 검수 기준값 실측", records, verdicts, Path.of("build", "review-calibration.csv"));
     }
 
-    // 표본 한 줄 = {사진들, 판매자 품종, 기대 결과(| 로 여러 개), 제목}
+    // 표본 한 줄 = {사진들, 판매자 품종, 기대 결과(| 로 여러 개), 제목, 묶음(실험 라벨만)}
     // samples.csv가 있으면 그것을, 없으면 실험 라벨(labels_v3.csv · labels_simpol.csv)을 읽고 묶음(group)으로 기대 결과를 정함
     private static List<String[]> readSamples(Path dir) throws IOException {
         List<String[]> rows = new ArrayList<>();
@@ -170,7 +140,7 @@ class LiveReviewCalibrationTest {
                 }
                 String[] c = line.split(",", -1);
                 rows.add(new String[]{c[0].trim(), c[1].trim(), c.length > 2 ? c[2].trim() : "",
-                        c.length > 3 ? c[3].trim() : ""});
+                        c.length > 3 ? c[3].trim() : "", ""});
             }
             return rows;
         }
@@ -200,7 +170,7 @@ class LiveReviewCalibrationTest {
                 default -> "";
             };
             String title = titleCol >= 0 && titleCol < c.size() ? c.get(titleCol).trim() : "";
-            rows.add(new String[]{c.get(fileCol).trim(), seller, expected, title});
+            rows.add(new String[]{c.get(fileCol).trim(), seller, expected, title, group});
         }
         return rows;
     }
@@ -232,9 +202,5 @@ class LiveReviewCalibrationTest {
         }
         cells.add(cell.toString());
         return cells;
-    }
-
-    private static String describe(Candidate c) {
-        return c.scientificName() + " " + String.format("%.2f", c.confidence());
     }
 }

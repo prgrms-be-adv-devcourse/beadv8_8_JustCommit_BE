@@ -204,6 +204,59 @@ class ReviewJudgeTest {
         assertThat(v.decision()).isEqualTo(ReviewDecision.APPROVED);
     }
 
+    @Nested
+    @DisplayName("10. 판매자 품종이 2 · 3순위 후보(확신도 0.1 이상)에 있으면 통과 (11/27 실판매 실측, #677)")
+    class LowerCandidateMatch {
+
+        @Test
+        @DisplayName("2순위가 판매자 품종")
+        void secondCandidate() {
+            PlantIdentification p = plant(c("Pachira aquatica", 0.8), c("Monstera deliciosa", 0.1));
+            assertThat(judge.judge(CLEAN, p, NO_WORD, MONSTERA).decision()).isEqualTo(ReviewDecision.APPROVED);
+        }
+
+        @Test
+        @DisplayName("3순위가 판매자 품종과 같은 속")
+        void thirdCandidateSameGenus() {
+            PlantIdentification p = plant(c("Pachira aquatica", 0.6), c("Ficus elastica", 0.2),
+                    c("Monstera adansonii", 0.3));
+            // 확신도 순으로 정렬돼 Monstera가 2순위가 되지만, 1순위가 아니므로 이 규칙으로 통과
+            assertThat(judge.judge(CLEAN, p, NO_WORD, MONSTERA).decision()).isEqualTo(ReviewDecision.APPROVED);
+        }
+
+        @Test
+        @DisplayName("2 · 3순위가 0.1 미만이면 인정하지 않고 품종 불일치 관리자 확인 (0.04~0.08이 습관처럼 붙음)")
+        void belowFloor() {
+            PlantIdentification p = plant(c("Pachira aquatica", 0.85), c("Ficus elastica", 0.1),
+                    c("Monstera deliciosa", 0.09));
+            ReviewVerdict v = judge.judge(CLEAN, p, NO_WORD, MONSTERA);
+            assertManual(v, ManualReason.SPECIES_MISMATCH);
+            assertThat(v.detail()).isEqualTo("Pachira aquatica");
+        }
+
+        @Test
+        @DisplayName("금지 후보가 함께 있으면 금지 의심이 먼저")
+        void bannedFirst() {
+            PlantIdentification p = plant(c("Epipremnum aureum", 0.6), c("Monstera deliciosa", 0.3),
+                    c("Sedirea japonica", 0.1));
+            assertManual(judge.judge(CLEAN, p, NO_WORD, MONSTERA), ManualReason.BANNED_SUSPECTED);
+        }
+
+        @Test
+        @DisplayName("1순위가 0.3 미만이면 2순위가 판매자 품종이어도 확신도 낮음 관리자 확인")
+        void lowConfidenceFirst() {
+            PlantIdentification p = plant(c("Epipremnum aureum", 0.25), c("Monstera deliciosa", 0.2));
+            assertManual(judge.judge(CLEAN, p, NO_WORD, MONSTERA), ManualReason.LOW_CONFIDENCE);
+        }
+
+        @Test
+        @DisplayName("「기타」를 고르면 후보와 관계없이 관리자 확인")
+        void otherSeller() {
+            PlantIdentification p = plant(c("Epipremnum aureum", 0.8), c("Monstera deliciosa", 0.15));
+            assertManual(judge.judge(CLEAN, p, NO_WORD, SellerSpecies.otherSpecies()), ManualReason.OTHER_SPECIES);
+        }
+    }
+
     @Test
     @DisplayName("11. 품종이 다르면 관리자 확인")
     void mismatch() {
@@ -267,6 +320,32 @@ class ReviewJudgeTest {
         @Test
         void clean() {
             assertThat(judge.judgeText(false, NO_WORD).decision()).isEqualTo(ReviewDecision.APPROVED);
+        }
+    }
+
+    @Nested
+    @DisplayName("#704 천남성과 일치: 판매자 품종과 1순위가 둘 다 천남성과면 통과")
+    class Araceae {
+
+        @Test
+        @DisplayName("몬스테라를 스킨답서스로 봐도 통과")
+        void monsteraAsEpipremnum() {
+            ReviewVerdict v = judge.judge(CLEAN, plant(c("Epipremnum aureum", 0.8)), NO_WORD, MONSTERA);
+            assertThat(v.decision()).isEqualTo(ReviewDecision.APPROVED);
+        }
+
+        @Test
+        @DisplayName("천남성과가 아닌 품종으로 보면 그대로 SPECIES_MISMATCH")
+        void otherFamilyStaysMismatch() {
+            ReviewVerdict v = judge.judge(CLEAN, plant(c("Pachira aquatica", 0.6)), NO_WORD, SellerSpecies.of("Anthurium"));
+            assertManual(v, ManualReason.SPECIES_MISMATCH);
+        }
+
+        @Test
+        @DisplayName("금지 후보가 있으면 천남성과여도 금지 의심이 먼저")
+        void bannedCandidateFirst() {
+            ReviewVerdict v = judge.judge(CLEAN, plant(c("Epipremnum aureum", 0.8), c("Sedirea japonica", 0.2)), NO_WORD, MONSTERA);
+            assertManual(v, ManualReason.BANNED_SUSPECTED);
         }
     }
 
