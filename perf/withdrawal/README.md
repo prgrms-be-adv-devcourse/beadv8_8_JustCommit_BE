@@ -137,9 +137,11 @@ Gateway · member · market · payment · settlement를 실제로 이은 Mac 로
 | 15:27:41.732 → 15:32:35.380 | `final_transaction` / `committed` | 1 | 0.109667570 | 109.668 | 109.668 |
 | 〃 | `redis_record_cutoff` / `unchanged` | 1 | 0.023194389 | 23.194 | 23.194 |
 
-세 조회 시점 모두 48/48개 시계열을 반환했다. 각 구간에서 표에 없는 조합은 Δcount·Δsum·종료 시점 `max`가 모두 0이며 평균은 계산할 수 없다. `max`는 Timer의 조회 시점 값이다. 두 번째 구간의 `committed` 누적값은 2건·0.441523844초였고, `allowed`와 `updated`의 누적값은 직전 값 그대로였다.
+세 조회 시점 모두 48/48개 시계열을 반환했다. 각 구간에서 표에 없는 조합의 Δcount·Δsum은 0이고, 평균은 계산할 수 없다. 종료 시점 `max`는 별도로 조회했으며, 두 종료 시점 모두 해당 구간의 표에 없는 조합에서 0이었다. 이전 표본의 `max`가 남을 수 있어 Δcount만으로 종료 시점 `max`를 판단할 수 없다. 두 번째 구간의 `committed` 누적값은 2건·0.441523844초였고, `allowed`와 `updated`의 누적값은 직전 값 그대로였다.
 
 `redis_record_cutoff`의 `unchanged`는 기존 폐기 기준 시각을 유지했다는 뜻이다. 이 경우에도 Redis 키의 TTL은 바뀔 수 있다.
+
+웹훅 자동 탈퇴 경로의 market · payment · settlement 확인은 `KakaoUnlinkProcessor.processInactivated`에서 `withdrawalCheckService.check`로 직접 호출한다. `parallel_check` Timer는 직접 탈퇴의 `WithdrawalService.checkForWithdrawal`에서만 기록한다. 웹훅 관측 구간의 Timer 증가가 0이어도 웹훅 경로에서 3곳 확인을 실행했는지는 이 지표로 판단할 수 없다.
 
 ### HTTP 응답과 측정 한계
 
@@ -148,31 +150,48 @@ Gateway · member · market · payment · settlement를 실제로 이은 Mac 로
 | 경로 | 일반 회원 직접 탈퇴 구간 | 카카오 연결 해제 웹훅 관측 구간 |
 |---|---|---|
 | member `POST /api/v1/users/me/withdrawal` | 기준 시계열 없음 → HTTP 200 1건, 789.209 ms | count 1 → 1, sum 0.789208635초 유지. 추가 표본 0건 |
-| Gateway POST `routeId="member-withdrawal"` (`10.42.0.197:8080`) | 종료 시점 HTTP 200 누적 1건, 808.214 ms. 첫 기준의 라우트별 값은 확인하지 못함. [Gateway 제한 20초](../../docs/conventions/resilience.md) 대비 4.04% | count 1 → 1, sum 0.808214103초 유지. 추가 표본 0건 |
+| Gateway POST `routeId="member-withdrawal"` (`10.42.0.197:8080`) | 기준 시계열 없음 → HTTP 200 누적 1건, 808.214 ms. [Gateway 제한 20초](../../docs/conventions/resilience.md) 대비 4.04% | count 1 → 1, sum 0.808214103초 유지. 추가 표본 0건 |
 | member `POST /api/v1/webhooks/kakao/unlink` | 종료 시점 시계열 없음 | HTTP 200 시계열 신규 관측 1건, 수신 응답 24.036 ms. 비동기 자동 탈퇴의 완료 시간은 미측정 |
 | 실제 카카오 연결 해제 API `POST /v1/user/unlink` | 모든 `outcome`의 표본 0건 | 모든 `outcome`의 표본 0건. 실제 호출의 결과 · HTTP 상태 코드 · 응답 시간 미측정 |
 
-두 비교 구간에서 관측된 member 프로세스 시작 시각 변화와 Timer 카운터 리셋은 0회, `up` 최솟값은 1이었다. 두 번째 구간에서는 Gateway 두 대와 기존 직접 탈퇴 POST 카운터도 같은 방식으로 확인했다. 최종 트랜잭션과 Redis 폐기 기준 시각 기록은 [지표 정의](../../docs/infra/observability.md#회원-탈퇴-구간별-지표)에 따라 여러 처리 경로에서 집계된다. 요청 ID가 없어 두 표본을 웹훅에 귀속하거나 다른 요청·재처리 혼입을 배제할 수 없다. 카카오 회원 직접 탈퇴의 추가 POST 표본은 관측되지 않았다. 운영 장애 재현과 p95는 이 측정 범위에 포함되지 않는다.
+일반 회원 직접 탈퇴 관측 구간에서 Timer 3개의 Δsum 합계는 431.532343 ms, member 탈퇴 POST 1건의 응답 시간은 789.208635 ms로 산술 차이는 357.676292 ms였다. 같은 관측 구간의 집계값을 비교한 결과다. 요청 단위 연결 근거가 없어 차이를 계측 범위 밖 처리 시간으로 해석하거나 원인을 특정할 수 없다.
+
+최종 트랜잭션과 Redis 폐기 기준 시각 기록은 [지표 정의](../../docs/infra/observability.md#회원-탈퇴-구간별-지표)에 따라 여러 처리 경로에서 집계된다. 요청 ID가 없어 두 표본을 웹훅에 귀속하거나 다른 요청·재처리 혼입을 배제할 수 없다. 카카오 회원 직접 탈퇴의 추가 POST 표본은 관측되지 않았다. 운영 장애 재현과 p95는 이 측정 범위에 포함되지 않는다.
+
+| 서비스 · `instance` | 프로세스 시작 시각 (KST, 세 조회 시점 동일) | 첫 기준의 실제 표본 (KST) | 두 번째 기준의 실제 표본 (KST) |
+|---|---|---|---|
+| member `10.0.7.76:8081` | 2026-11-30 15:12:55.880 | 15:21:25.199 | 15:27:25.199 |
+| Gateway `10.42.0.197:8080` | 2026-11-29 21:58:06.172 | 15:20:53.449 | 15:26:53.449 |
+| Gateway `10.42.0.198:8080` | 2026-11-29 21:58:30.288 | 15:21:28.201 | 15:27:28.201 |
+
+두 구간에서 `process_start_time_seconds` 변화는 인스턴스별 0회였고, 관측된 `up` 최솟값은 모두 1이었다. 두 지표의 인스턴스·Pod 라벨 조합은 세 조회 시점과 각 검사 범위에서 같았다. Timer의 `_count`·`_sum` 32개 시계열은 두 구간 모두 리셋 0회였다. 직접 탈퇴 POST 카운터도 수집된 표본에서 리셋이 관측되지 않았다. 첫 기준에는 member와 Gateway 모두 해당 POST 시계열이 없어 첫 수집 이전의 누적값이나 리셋 여부는 확인할 수 없다.
 
 ### PromQL
 
-아래 선택자를 즉시 조회하고 기준값은 저장한 조회 결과 또는 `@ 1796020061.732`(15:27:41.732 KST)로 비교했다.
+운영 Prometheus를 `2026-11-30T06:21:35.804Z`, `06:27:41.732Z`, `06:32:35.380Z`에 고정해 즉시 재조회했다. 시작 시각과 `up`의 실제 기준 표본은 위 표와 같다. Timer의 48개 시계열과 두 번째 기준의 member 직접 탈퇴 POST는 member와 같은 시각에 수집됐다. 두 번째 기준의 Gateway 직접 탈퇴 POST는 `10.42.0.197:8080`과 같은 시각에 수집됐다.
 
 ```promql
 {__name__=~"replant_member_withdrawal_(parallel_check|final_transaction|redis_record_cutoff|kakao_unlink)_seconds_(count|sum|max)",service="member"}
 {__name__=~"http_server_requests_seconds_(count|sum|max)",service="member",method="POST",uri="/api/v1/users/me/withdrawal"}
 {__name__=~"spring_cloud_gateway_requests_seconds_(count|sum|max)",service="gateway",httpMethod="POST",routeId="member-withdrawal"}
 {__name__=~"http_server_requests_seconds_(count|sum)",service="member",uri=~"(?i).*(kakao|unlink|webhook).*"}
-up{service="member"}
+up{service=~"member|gateway",job="spring"}
 process_start_time_seconds{service=~"member|gateway"}
-changes(process_start_time_seconds{service=~"member|gateway"}[293648ms])
-min_over_time(up{service=~"member|gateway",job="spring"}[293648ms])
-resets(replant_member_withdrawal_parallel_check_seconds_count{service="member"}[293648ms])
-resets(http_server_requests_seconds_count{service="member",method="POST",uri="/api/v1/users/me/withdrawal"}[293648ms])
-resets(spring_cloud_gateway_requests_seconds_count{service="gateway",httpMethod="POST",routeId="member-withdrawal"}[293648ms])
+timestamp(process_start_time_seconds{service=~"member|gateway"})
+timestamp(up{service=~"member|gateway",job="spring"})
+timestamp(replant_member_withdrawal_parallel_check_seconds_count{service="member"})
+timestamp(http_server_requests_seconds_count{service="member",method="POST",uri="/api/v1/users/me/withdrawal"})
+timestamp(spring_cloud_gateway_requests_seconds_count{service="gateway",httpMethod="POST",routeId="member-withdrawal"})
+changes(process_start_time_seconds{service=~"member|gateway"}[408284ms])
+count_over_time(process_start_time_seconds{service=~"member|gateway"}[408284ms])
+count_over_time(up{service=~"member|gateway",job="spring"}[408284ms])
+min_over_time(up{service=~"member|gateway",job="spring"}[408284ms])
+resets(replant_member_withdrawal_parallel_check_seconds_count{service="member"}[408284ms])
+resets(http_server_requests_seconds_count{service="member",method="POST",uri="/api/v1/users/me/withdrawal"}[408284ms])
+resets(spring_cloud_gateway_requests_seconds_count{service="gateway",httpMethod="POST",routeId="member-withdrawal"}[408284ms])
 ```
 
-첫 비교 구간에서는 member에 `[365928ms]`를 적용해 시작 시각 변화, `up` 및 Timer 리셋을 확인했다. `resets`는 지표마다 `_count`와 `_sum`을 따로 조회했다.
+PromQL 범위 선택자는 왼쪽 경계를 제외한다. 각 구간의 종료 시각을 유지하고 왼쪽 경계를 가장 이른 실제 기준 표본보다 1 ms 앞에 두었다. 첫 구간은 `[408284ms]`(15:20:53.448 KST부터), 두 번째는 `[341932ms]`(15:26:53.448 KST부터)로 같은 검사를 실행했다. `timestamp`는 Timer 4종과 두 직접 탈퇴 POST 지표의 `_count` · `_sum` · `_max`를 각각 조회했다. `resets`는 같은 지표의 `_count`와 `_sum`을 각각 조회했다.
 
 ## 측정하지 않은 것
 
