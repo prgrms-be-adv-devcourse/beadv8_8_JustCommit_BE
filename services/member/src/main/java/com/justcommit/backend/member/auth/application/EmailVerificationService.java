@@ -7,6 +7,7 @@ import com.justcommit.backend.member.auth.domain.VerificationBinding;
 import com.justcommit.backend.member.auth.infrastructure.mail.VerificationMailSender;
 import com.justcommit.backend.member.auth.infrastructure.redis.EmailVerificationRedisStore;
 import com.justcommit.backend.member.config.MailExecutorConfig;
+import com.justcommit.backend.member.domain.MemberEmail;
 import com.justcommit.backend.member.domain.exception.EmailCooldownException;
 import com.justcommit.backend.member.domain.exception.MemberErrorCode;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
@@ -20,7 +21,6 @@ import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.Locale;
 import java.util.Optional;
 
 // 이메일 인증번호 발송·확인
@@ -63,7 +63,7 @@ public class EmailVerificationService {
   // 인증번호 발송 (공개 경로): 목적 확인 -> 가입 여부 · 재가입 제한 확인(가입 목적) -> 번호 발송
   public EmailSendResult sendCode(String rawEmail, EmailPurpose purpose) {
     requireSupported(purpose);
-    String email = normalize(rawEmail);
+    String email = MemberEmail.normalize(rawEmail);
     if (purpose == EmailPurpose.PASSWORD_RESET) {
       sendResetCode(email);
       return new EmailSendResult(CODE_TTL.toSeconds(), EmailSendPolicy.COOLDOWN.toSeconds());
@@ -81,7 +81,7 @@ public class EmailVerificationService {
   // 재설정 목적은 인증 완료 표시 대신 일회용 재설정 토큰을 돌려준다 (가입은 빈 결과)
   public EmailVerifyResult verifyCode(String rawEmail, String code, EmailPurpose purpose) {
     requireSupported(purpose);
-    String email = normalize(rawEmail);
+    String email = MemberEmail.normalize(rawEmail);
     EmailVerificationRedisStore.VerifyOutcome outcome =
         store.verifyCode(purpose, email, code, MAX_WRONG_ATTEMPTS, CODE_TTL);
     if (purpose == EmailPurpose.PASSWORD_RESET) {
@@ -237,11 +237,6 @@ public class EmailVerificationService {
     if (purpose != EmailPurpose.SIGNUP && purpose != EmailPurpose.PASSWORD_RESET) {
       throw new BusinessException(MemberErrorCode.EMAIL_PURPOSE_NOT_SUPPORTED);
     }
-  }
-
-  // 대소문자,앞뒤 공백 차이로 다른 키가 생기지 않게
-  private String normalize(String email) {
-    return email.trim().toLowerCase(Locale.ROOT);
   }
 
   // 000000 ~ 999999

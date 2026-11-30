@@ -1,5 +1,6 @@
 package com.justcommit.backend.member.infrastructure.crypto;
 
+import com.justcommit.backend.member.domain.MemberEmail;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -9,7 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.Locale;
 
 // 회원 정보 HMAC-SHA256 (#413). 같은 값인지 비교하는 데만 쓰고, 원문으로 되돌릴 수 없다
 // 입력 앞에 용도 접두사(account: · email: · phone:)를 붙여, 같은 키로 다른 종류의 값을 계산해도 섞이지 않게 한다
@@ -45,7 +45,7 @@ public class MemberHmac {
   // 탈퇴 기록 · 재가입 제한용 이메일 HMAC (#407). 가입 · 로그인과 같은 규칙(앞뒤 공백 제거 + 소문자)으로 여기서 정규화한다
   // 이미 정규화된 값을 넣어도 결과가 같아, 탈퇴(저장)와 가입(조회)이 같은 값을 만든다
   public String emailHash(String email) {
-    return hmac("email:" + email.trim().toLowerCase(Locale.ROOT), "이메일");
+    return hmac("email:" + MemberEmail.normalize(email), "이메일");
   }
 
   // 탈퇴 기록 · 재가입 제한용 휴대폰 HMAC (#407). 요청 검증에서 숫자 11자리로 제한하므로 변환 없이 사용한다
