@@ -74,7 +74,7 @@ class SettlementTest {
         @DisplayName("부담금이 null이면 거절한다 (호출하는 쪽이 0으로 넘김)")
         void rejectsNullBurden() {
             assertThatThrownBy(() -> Settlement.createSettlement(10L, 7L, new BigDecimal("30000"), null, null,
-                    REQUESTED_AT, "몬스테라"))
+                    REQUESTED_AT, "몬스테라", null))
                     .isInstanceOfSatisfying(BusinessException.class, e ->
                             assertThat(e.getErrorCode()).isEqualTo(SettlementErrorCode.INVALID_SELLER_BURDEN_AMOUNT));
         }
@@ -89,7 +89,7 @@ class SettlementTest {
 
         private static Settlement withBurden(String saleAmount, String sellerBurdenAmount) {
             return Settlement.createSettlement(10L, 7L, new BigDecimal(saleAmount), new BigDecimal("3000"),
-                    new BigDecimal(sellerBurdenAmount), REQUESTED_AT, "몬스테라");
+                    new BigDecimal(sellerBurdenAmount), REQUESTED_AT, "몬스테라", null);
         }
     }
 
@@ -101,7 +101,7 @@ class SettlementTest {
         @DisplayName("판매액, 수수료, 배송비는 0이고 정산금은 -부담금인 PENDING 정산을 요청 시각부터 지급 대상으로 만든다")
         void createsNegativeSettlement() {
             Settlement settlement = Settlement.createReturnedSettlement(10L, 7L, new BigDecimal("9000"),
-                    REQUESTED_AT, "몬스테라 외 1건");
+                    REQUESTED_AT, "몬스테라 외 1건", null);
 
             assertThat(settlement.getSaleAmount()).isEqualByComparingTo("0");
             assertThat(settlement.getFee()).isEqualByComparingTo("0");
@@ -118,7 +118,7 @@ class SettlementTest {
         @DisplayName("배송비가 0원인 판매자 주문이라 부담금이 0이면 정산금 0인 정산을 만든다")
         void zeroBurdenMakesZeroPayout() {
             Settlement settlement = Settlement.createReturnedSettlement(10L, 7L, BigDecimal.ZERO,
-                    REQUESTED_AT, "몬스테라");
+                    REQUESTED_AT, "몬스테라", null);
 
             assertThat(settlement.getSellerBurdenAmount()).isEqualByComparingTo("0");
             assertThat(settlement.getPayoutAmount()).isEqualByComparingTo("0");
@@ -129,10 +129,10 @@ class SettlementTest {
         @DisplayName("부담금이 음수나 null이면 거절한다")
         void rejectsInvalidBurden() {
             assertThatThrownBy(() -> Settlement.createReturnedSettlement(10L, 7L, new BigDecimal("-1"),
-                    REQUESTED_AT, "몬스테라"))
+                    REQUESTED_AT, "몬스테라", null))
                     .isInstanceOfSatisfying(BusinessException.class, e ->
                             assertThat(e.getErrorCode()).isEqualTo(SettlementErrorCode.INVALID_SELLER_BURDEN_AMOUNT));
-            assertThatThrownBy(() -> Settlement.createReturnedSettlement(10L, 7L, null, REQUESTED_AT, "몬스테라"))
+            assertThatThrownBy(() -> Settlement.createReturnedSettlement(10L, 7L, null, REQUESTED_AT, "몬스테라", null))
                     .isInstanceOfSatisfying(BusinessException.class, e ->
                             assertThat(e.getErrorCode()).isEqualTo(SettlementErrorCode.INVALID_SELLER_BURDEN_AMOUNT));
         }
@@ -293,6 +293,6 @@ class SettlementTest {
 
     private static Settlement settlement(BigDecimal shippingFee) {
         return Settlement.createSettlement(10L, 7L, new BigDecimal("30000"), shippingFee, BigDecimal.ZERO,
-                REQUESTED_AT, "몬스테라");
+                REQUESTED_AT, "몬스테라", null);
     }
 }

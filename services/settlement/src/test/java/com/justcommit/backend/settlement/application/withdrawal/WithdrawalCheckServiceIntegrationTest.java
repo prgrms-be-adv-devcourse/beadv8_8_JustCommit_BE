@@ -118,7 +118,7 @@ class WithdrawalCheckServiceIntegrationTest {
     void negativeSettlementBlocks() {
         // 판매액 10,000원, 판매자 부담금 15,000원 → 음수 정산
         settlementRepository.save(Settlement.createSettlement(nextSellerOrderId(), SELLER_ID,
-                new BigDecimal("10000"), new BigDecimal("3000"), new BigDecimal("15000"), NOW, "음수 정산"));
+                new BigDecimal("10000"), new BigDecimal("3000"), new BigDecimal("15000"), NOW, "음수 정산", null));
 
         WithdrawalCheckResponse result = withdrawalCheckService.check(SELLER_ID);
 
@@ -127,7 +127,7 @@ class WithdrawalCheckServiceIntegrationTest {
 
     private Settlement pending(long sellerId) {
         return settlementRepository.save(Settlement.createSettlement(nextSellerOrderId(), sellerId,
-                new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, NOW, "몬스테라"));
+                new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, NOW, "몬스테라", null));
     }
 
     private void failed(long sellerId) {

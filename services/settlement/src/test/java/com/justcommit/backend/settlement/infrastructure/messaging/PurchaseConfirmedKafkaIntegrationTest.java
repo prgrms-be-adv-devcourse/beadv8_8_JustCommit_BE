@@ -125,7 +125,8 @@ class PurchaseConfirmedKafkaIntegrationTest {
 
         Settlement settlement = awaitSettlement(4001L);
         // 두 번째 메시지까지 소비된 뒤 건수를 봄 (같은 Key라 같은 파티션에서 차례로 처리)
-        verify(settlementService, timeout(20_000).times(2)).settle(eq(4001L), anyLong(), any(), any(), any(), any());
+        verify(settlementService, timeout(20_000).times(2)).settle(eq(4001L), anyLong(), any(), any(), any(), any(),
+                any());
         assertThat(settlementRepository.findAll())
                 .filteredOn(s -> s.getSellerOrderId().equals(4001L))
                 .hasSize(1);
@@ -143,7 +144,7 @@ class PurchaseConfirmedKafkaIntegrationTest {
         kafkaTemplate.send(KafkaTopics.MARKET_EVENTS, "3001", purchaseConfirmedEnvelope(3001L, "3000"));
 
         awaitSettlement(3001L);
-        verify(settlementService, times(1)).settle(eq(3001L), anyLong(), any(), any(), any(), any());
+        verify(settlementService, times(1)).settle(eq(3001L), anyLong(), any(), any(), any(), any(), any());
         assertThat(pollDlt("3001", Duration.ofSeconds(3))).isEmpty();
     }
 
@@ -163,7 +164,7 @@ class PurchaseConfirmedKafkaIntegrationTest {
                 Map.of("sellerId", 7L, "saleAmount", 30000)));
 
         assertThat(pollDlt("5001", Duration.ofSeconds(30))).hasSize(1);
-        verify(settlementService, never()).settle(any(), any(), any(), any(), any(), any());
+        verify(settlementService, never()).settle(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -191,7 +192,7 @@ class PurchaseConfirmedKafkaIntegrationTest {
         kafkaTemplate.send(KafkaTopics.MARKET_EVENTS, "7002", event);
 
         awaitSettlement(7002L);
-        verify(settlementService, timeout(20_000).times(2)).settleReturned(eq(7002L), anyLong(), any(), any());
+        verify(settlementService, timeout(20_000).times(2)).settleReturned(eq(7002L), anyLong(), any(), any(), any());
         assertThat(settlementRepository.findAll())
                 .filteredOn(s -> s.getSellerOrderId().equals(7002L))
                 .hasSize(1);
@@ -204,7 +205,7 @@ class PurchaseConfirmedKafkaIntegrationTest {
                 Map.of("sellerOrderId", 7003L, "sellerId", 7L)));
 
         assertThat(pollDlt("7003", Duration.ofSeconds(30))).hasSize(1);
-        verify(settlementService, never()).settleReturned(any(), any(), any(), any());
+        verify(settlementService, never()).settleReturned(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -213,7 +214,7 @@ class PurchaseConfirmedKafkaIntegrationTest {
         kafkaTemplate.send(KafkaTopics.MARKET_EVENTS, "7004", sellerOrderReturnedEnvelope(7004L, "-1"));
 
         assertThat(pollDlt("7004", Duration.ofSeconds(30))).hasSize(1);
-        verify(settlementService, never()).settleReturned(any(), any(), any(), any());
+        verify(settlementService, never()).settleReturned(any(), any(), any(), any(), any());
     }
 
     private Settlement awaitSettlement(Long sellerOrderId) {
