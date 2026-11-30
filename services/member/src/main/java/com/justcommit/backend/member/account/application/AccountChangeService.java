@@ -12,6 +12,7 @@ import com.justcommit.backend.member.infrastructure.crypto.AccountCipher;
 import com.justcommit.backend.member.infrastructure.crypto.MemberHmac;
 import com.justcommit.backend.member.infrastructure.lock.MemberLocker;
 import com.justcommit.backend.member.infrastructure.repository.MemberRepository;
+import com.justcommit.backend.member.infrastructure.repository.MemberUniqueConstraints;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -117,8 +118,7 @@ public class AccountChangeService {
 
   // 계좌 제약만 409로 바꾸고, 예상하지 못한 제약 위반은 그대로 던짐 (500 + 로그)
   private static MemberErrorCode toDuplicateErrorCode(DataIntegrityViolationException e) {
-    String message = String.valueOf(e.getMostSpecificCause().getMessage());
-    if (message.contains("uk_member_account_hash")) {
+    if (MemberUniqueConstraints.isViolated(e, MemberUniqueConstraints.ACCOUNT_HASH)) {
       return MemberErrorCode.DUPLICATE_ACCOUNT;
     }
     throw e;
