@@ -57,11 +57,9 @@ public class SocialLoginService {
       // 발급 시각 확인을 아래 상태 변경보다 먼저 (#546): 최근 폐기 시각과 같은 초면 여기서 중단되고,
       // 연결 해제 기록 무효화 · ACTIVE 복구는 발급할 수 있는 시도에서만 실행된다
       Instant issuedAt = accessIssueTimeGuard.issuableNow(member.getId());
-      // 카카오 재로그인 = 재연결 (#422). 같은 회원 잠금 안에서 처리:
-      // - 이전 미처리 연결 해제 기록은 항상(ACTIVE여도) 무효. 작업자가 끊김을 확인한 직후 다시 로그인한 경우,
-      //   옛 조회 결과로 방금 돌아온 회원을 INACTIVE로 바꾸지 않게 한다 (대기 중인 안내 메일도 취소)
-      // - INACTIVE면 ACTIVE로 복구 (관리자 해제로 INACTIVE가 된 회원 포함, 이용 정지로 취급하지 않음)
-      // - 탈퇴가 보류됐던 복구인지는 무효화가 단계를 지우기 전에 확인한다 (#616)
+      // 카카오 재로그인 = 재연결 (#422). 같은 회원 잠금 안에서:
+      // 이전 미처리 연결 해제 기록은 ACTIVE여도 무효로 한다 (옛 조회 결과로 방금 돌아온 회원을 INACTIVE로 바꾸지 않게)
+      // INACTIVE면 ACTIVE로 복구한다. 탈퇴 보류 복구인지는 무효화가 기록을 지우기 전에 확인한다 (#616)
       boolean withdrawalHeldRestored = false;
       if (command.provider() == Provider.KAKAO) {
         withdrawalHeldRestored = member.getStatus() == MemberStatus.INACTIVE && wasWithdrawalHeld(member);
@@ -87,12 +85,8 @@ public class SocialLoginService {
     return new SocialLoginResult.NewMember(signupToken, signupTokenExpiration.toSeconds());
   }
 
-  // 지금 연결 해제 상태(INACTIVE로 바꿀 때 저장한 인증 버전 = 지금 회원의 인증 버전)의 자동 탈퇴 처리 기록이
-  // 탈퇴 보류로 정해졌는지 (#616). 처리기(KakaoUnlinkProcessor)와 같은 기준으로 같은 연결 해제 상태를 찾는다.
-  // 관리자 해제 · 자동 탈퇴 대상이 아닌 사유는 처리 기록이 없고, 판정 전이면 보류 단계가 아니라서 false
-  // 기록을 잠그고 읽는다 (회원 잠금 다음, 처리기와 같은 회원 → 기록 순서): 읽은 뒤 무효화하기 전에 처리기가
-  // BLOCKED를 저장하면 안내 없이 보류가 무효화되므로, 처리기의 결과 반영은 이 로그인이 끝날 때까지 기다리게 한다.
-  // 처리기가 먼저 잠갔으면 그 반영이 끝난 뒤의 상태를 읽는다. 이미 시작된 안내 메일 발송은 잠금 밖이라 그대로
+  // 이번 연결 해제가 탈퇴 보류(#616)로 판정됐는지. 처리기(KakaoUnlinkProcessor)와 같은 기준으로 찾는다
+  // 기록을 잠그고 읽는다 (회원 → 기록 순서): 읽고 무효화하는 사이에 처리기가 결과를 쓰면 보류 안내가 빠지기 때문
   private boolean wasWithdrawalHeld(Member member) {
     return unlinkReceiptRepository
         .findWithdrawalHandlerForUpdate(member.getId(), member.getTokenVersion())

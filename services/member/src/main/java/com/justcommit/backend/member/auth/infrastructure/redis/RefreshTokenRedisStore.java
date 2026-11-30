@@ -11,22 +11,11 @@ import java.time.Duration;
 import java.util.*;
 
 /**
- * Refresh 토큰 Redis 관리 (원문은 저장하지 않고 공통 TokenHash의 SHA-256 해시를 키로 사용, 블랙리스트와 같은 규칙)
- * - auth:refresh:{토큰 해시} → "{memberId}:{인증 버전}" (TTL 1일, 형식 · 읽기 규칙은 RefreshTokenOwner)
- * - auth:refresh-set:{memberId} → 그 회원의 Refresh 토큰 해시 Set (모든 기기 끊기에 사용)
- *
- * 각 쓰기는 Lua 스크립트 하나로 실행해 스크립트 중간에 다른 명령이 끼어들지 않게 한다.
- * 스크립트가 접근하는 키는 모두 KEYS로 넘긴다: 키를 알아야 하면 스크립트 밖에서 먼저 읽고
- * 스크립트 안에서 그 사이 바뀌지 않았는지(읽은 값 원문과 같은지) 다시 확인한 뒤 바꾼다
- *
- * 쓰기 순서: 저장은 Set 추가 → Set TTL → Refresh 키 저장, 삭제는 Refresh 키 삭제 → Set에서 제거
- * 중간에 실패해도 살아 있는 토큰이 목록에서 빠지지 않고, 목록에 불필요한 해시만 남는다
- * Redis 오류는 그대로 올려 보낸다(호출한 쪽은 500). 결과를 모르는 쓰기는 자동 재시도하지 않는다
- *
- * 옛 형식(memberId만 저장한 값)은 읽기 규칙에 맞지 않아 "없음"으로 본다: 재발급은 거절되고 키는 TTL로 만료된다 (#409)
- *
- * 한계: 만료된 Refresh의 해시는 Set에 남을 수 있다. 새 토큰 발급이 계속되면 Set TTL도 갱신되므로
- * 오래된 해시가 장기간 누적될 수 있다. (정리 방식은 실제 사용량을 보고 정함)
+ * Refresh 토큰 Redis 관리 (원문 대신 공통 TokenHash의 SHA-256 해시를 키로)
+ * - auth:refresh:{토큰 해시} → "{memberId}:{인증 버전}" (TTL 1일, 읽기 규칙은 RefreshTokenOwner)
+ * - auth:refresh-set:{memberId} → 그 회원의 토큰 해시 Set (모든 기기 끊기에 사용)
+ * 쓰기는 Lua 하나로 실행한다. 저장은 Set → 키, 삭제는 키 → Set 순서라 중간에 실패해도 살아 있는 토큰이 목록에서 빠지지 않는다.
+ * 한계: 만료된 해시가 Set에 남을 수 있다 (정리 방식은 사용량을 보고 정함)
  */
 @Component
 @RequiredArgsConstructor
