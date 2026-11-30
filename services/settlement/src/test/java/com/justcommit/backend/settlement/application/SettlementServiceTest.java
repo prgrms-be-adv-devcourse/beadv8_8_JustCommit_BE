@@ -46,7 +46,7 @@ class SettlementServiceTest {
         given(settlementRepository.save(any(Settlement.class))).willAnswer(invocation -> invocation.getArgument(0));
 
         SettlementResult result = settlementService.settle(
-                10L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, "몬스테라");
+                10L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, "몬스테라", null);
 
         ArgumentCaptor<Settlement> saved = ArgumentCaptor.forClass(Settlement.class);
         verify(settlementRepository).save(saved.capture());
@@ -68,7 +68,7 @@ class SettlementServiceTest {
     void sameSellerOrderOnlyFillsShippingFee() {
         given(settlementRepository.findBySellerOrderId(20L)).willReturn(Optional.empty());
         given(settlementRepository.save(any(Settlement.class))).willAnswer(invocation -> invocation.getArgument(0));
-        settlementService.settle(20L, 7L, new BigDecimal("30000"), null, BigDecimal.ZERO, "몬스테라");
+        settlementService.settle(20L, 7L, new BigDecimal("30000"), null, BigDecimal.ZERO, "몬스테라", null);
 
         ArgumentCaptor<Settlement> saved = ArgumentCaptor.forClass(Settlement.class);
         verify(settlementRepository).save(saved.capture());
@@ -81,7 +81,7 @@ class SettlementServiceTest {
         given(settlementRepository.findBySellerOrderId(20L)).willReturn(Optional.of(first));
 
         SettlementResult result = later.settle(20L, 7L, new BigDecimal("30000"), new BigDecimal("3000"),
-                BigDecimal.ZERO, "몬스테라");
+                BigDecimal.ZERO, "몬스테라", null);
 
         verify(settlementRepository, times(1)).save(any(Settlement.class));
         assertThat(first.getShippingFee()).isEqualByComparingTo("3000");
@@ -96,10 +96,12 @@ class SettlementServiceTest {
     @DisplayName("이미 배송비가 있는 정산은 다시 받아도 배송비를 바꾸지 않는다")
     void keepsExistingShippingFee() {
         Settlement existing = Settlement.createSettlement(
-                30L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, NOW_MICROS, "몬스테라");
+                30L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, NOW_MICROS, "몬스테라",
+                null);
         given(settlementRepository.findBySellerOrderId(30L)).willReturn(Optional.of(existing));
 
-        settlementService.settle(30L, 7L, new BigDecimal("30000"), new BigDecimal("5000"), BigDecimal.ZERO, "몬스테라");
+        settlementService.settle(30L, 7L, new BigDecimal("30000"), new BigDecimal("5000"), BigDecimal.ZERO, "몬스테라",
+                null);
 
         verify(settlementRepository, never()).save(any(Settlement.class));
         assertThat(existing.getShippingFee()).isEqualByComparingTo("3000");
@@ -119,7 +121,7 @@ class SettlementServiceTest {
         given(settlementRepository.save(any(Settlement.class))).willAnswer(invocation -> invocation.getArgument(0));
 
         SettlementResult result = settlementService.settle(40L, 7L, new BigDecimal(saleAmount),
-                new BigDecimal("3000"), new BigDecimal(sellerBurdenAmount), "몬스테라");
+                new BigDecimal("3000"), new BigDecimal(sellerBurdenAmount), "몬스테라", null);
 
         ArgumentCaptor<Settlement> saved = ArgumentCaptor.forClass(Settlement.class);
         verify(settlementRepository).save(saved.capture());
@@ -137,7 +139,7 @@ class SettlementServiceTest {
         given(settlementRepository.findBySellerOrderId(50L)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> settlementService.settle(50L, 7L, new BigDecimal("30000"), new BigDecimal("3000"),
-                new BigDecimal("-1"), "몬스테라"))
+                new BigDecimal("-1"), "몬스테라", null))
                 .isInstanceOfSatisfying(BusinessException.class, e ->
                         assertThat(e.getErrorCode()).isEqualTo(SettlementErrorCode.INVALID_SELLER_BURDEN_AMOUNT));
         verify(settlementRepository, never()).save(any(Settlement.class));
@@ -147,11 +149,11 @@ class SettlementServiceTest {
     @DisplayName("이미 있는 판매자 주문이면 다른 부담금이 와도 부담금 · 정산금을 바꾸지 않는다")
     void keepsExistingSellerBurden() {
         Settlement existing = Settlement.createSettlement(
-                60L, 7L, new BigDecimal("30000"), null, BigDecimal.ZERO, NOW_MICROS, "몬스테라");
+                60L, 7L, new BigDecimal("30000"), null, BigDecimal.ZERO, NOW_MICROS, "몬스테라", null);
         given(settlementRepository.findBySellerOrderId(60L)).willReturn(Optional.of(existing));
 
         settlementService.settle(60L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), new BigDecimal("6000"),
-                "몬스테라");
+                "몬스테라", null);
 
         verify(settlementRepository, never()).save(any(Settlement.class));
         assertThat(existing.getSellerBurdenAmount()).isEqualByComparingTo("0");
@@ -165,7 +167,8 @@ class SettlementServiceTest {
         given(settlementRepository.findBySellerOrderId(70L)).willReturn(Optional.empty());
         given(settlementRepository.save(any(Settlement.class))).willAnswer(invocation -> invocation.getArgument(0));
 
-        SettlementResult result = settlementService.settleReturned(70L, 7L, new BigDecimal("9000"), "몬스테라 외 1건");
+        SettlementResult result = settlementService.settleReturned(70L, 7L, new BigDecimal("9000"), "몬스테라 외 1건",
+                null);
 
         ArgumentCaptor<Settlement> saved = ArgumentCaptor.forClass(Settlement.class);
         verify(settlementRepository).save(saved.capture());
@@ -184,10 +187,11 @@ class SettlementServiceTest {
     @Test
     @DisplayName("전부 반품: 같은 판매자 주문을 다시 받으면 새로 저장하지 않고 기존 정산을 그대로 둔다")
     void settleReturnedTwiceKeepsExisting() {
-        Settlement existing = Settlement.createReturnedSettlement(80L, 7L, new BigDecimal("9000"), NOW_MICROS, "몬스테라");
+        Settlement existing = Settlement.createReturnedSettlement(80L, 7L, new BigDecimal("9000"), NOW_MICROS, "몬스테라",
+                null);
         given(settlementRepository.findBySellerOrderId(80L)).willReturn(Optional.of(existing));
 
-        SettlementResult result = settlementService.settleReturned(80L, 7L, new BigDecimal("12000"), "몬스테라");
+        SettlementResult result = settlementService.settleReturned(80L, 7L, new BigDecimal("12000"), "몬스테라", null);
 
         verify(settlementRepository, never()).save(any(Settlement.class));
         assertThat(existing.getSellerBurdenAmount()).isEqualByComparingTo("9000");
@@ -198,15 +202,49 @@ class SettlementServiceTest {
     @DisplayName("전부 반품: 구매 확정 정산이 이미 있는 판매자 주문이면 아무것도 바꾸지 않고 기존 결과를 돌려준다")
     void settleReturnedKeepsPurchaseConfirmedSettlement() {
         Settlement existing = Settlement.createSettlement(
-                90L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, NOW_MICROS, "몬스테라");
+                90L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, NOW_MICROS, "몬스테라",
+                null);
         given(settlementRepository.findBySellerOrderId(90L)).willReturn(Optional.of(existing));
 
-        SettlementResult result = settlementService.settleReturned(90L, 7L, new BigDecimal("9000"), "몬스테라");
+        SettlementResult result = settlementService.settleReturned(90L, 7L, new BigDecimal("9000"), "몬스테라", null);
 
         verify(settlementRepository, never()).save(any(Settlement.class));
         assertThat(existing.getSaleAmount()).isEqualByComparingTo("30000");
         assertThat(existing.getSellerBurdenAmount()).isEqualByComparingTo("0");
         assertThat(existing.getShippingFee()).isEqualByComparingTo("3000");
         assertThat(result.getPayoutAmount()).isEqualByComparingTo("28500");
+    }
+
+    @Test
+    @DisplayName("판매자 주문 종료 시각은 이벤트 값을 자르지 않고 그대로 저장한다 (구매 확정, 전부 반품)")
+    void savesSellerOrderClosedAt() {
+        LocalDateTime closedAt = LocalDateTime.of(2026, 11, 18, 9, 59, 0, 123_456_000);
+        given(settlementRepository.findBySellerOrderId(any())).willReturn(Optional.empty());
+        given(settlementRepository.save(any(Settlement.class))).willAnswer(invocation -> invocation.getArgument(0));
+
+        settlementService.settle(100L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO,
+                "몬스테라", closedAt);
+        settlementService.settleReturned(101L, 7L, new BigDecimal("9000"), "몬스테라", closedAt.plusSeconds(1));
+
+        ArgumentCaptor<Settlement> saved = ArgumentCaptor.forClass(Settlement.class);
+        verify(settlementRepository, times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(Settlement::getSellerOrderClosedAt)
+                .containsExactly(closedAt, closedAt.plusSeconds(1));
+    }
+
+    @Test
+    @DisplayName("이미 있는 정산은 종료 시각이 비어 있어도 다시 받은 이벤트로 채우지 않는다 (백필 없음)")
+    void doesNotBackfillSellerOrderClosedAt() {
+        Settlement existing = Settlement.createSettlement(
+                110L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, NOW_MICROS, "몬스테라",
+                null);
+        given(settlementRepository.findBySellerOrderId(110L)).willReturn(Optional.of(existing));
+
+        settlementService.settle(110L, 7L, new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO,
+                "몬스테라", NOW_MICROS);
+        settlementService.settleReturned(110L, 7L, new BigDecimal("9000"), "몬스테라", NOW_MICROS);
+
+        verify(settlementRepository, never()).save(any(Settlement.class));
+        assertThat(existing.getSellerOrderClosedAt()).isNull();
     }
 }

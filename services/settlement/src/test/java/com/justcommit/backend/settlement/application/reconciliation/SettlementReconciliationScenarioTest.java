@@ -298,19 +298,19 @@ class SettlementReconciliationScenarioTest {
     private Settlement settlement(String saleAmount, String sellerBurdenAmount) {
         return settlementRepository.save(Settlement.createSettlement(++sellerOrderSeq, SELLER_ID,
                 new BigDecimal(saleAmount), new BigDecimal("3000"), new BigDecimal(sellerBurdenAmount),
-                LocalDateTime.now(), "몬스테라"));
+                LocalDateTime.now(), "몬스테라", null));
     }
 
     private Settlement returned(String sellerBurdenAmount) {
         return settlementRepository.save(Settlement.createReturnedSettlement(++sellerOrderSeq, SELLER_ID,
-                new BigDecimal(sellerBurdenAmount), LocalDateTime.now(), "몬스테라 외 1건"));
+                new BigDecimal(sellerBurdenAmount), LocalDateTime.now(), "몬스테라 외 1건", null));
     }
 
     private List<Settlement> completedSettlements(int count) {
         List<Settlement> settlements = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             settlements.add(Settlement.createSettlement(++sellerOrderSeq, SELLER_ID, new BigDecimal("30000"),
-                    new BigDecimal("3000"), BigDecimal.ZERO, LocalDateTime.now(), "몬스테라"));
+                    new BigDecimal("3000"), BigDecimal.ZERO, LocalDateTime.now(), "몬스테라", null));
         }
         List<Settlement> saved = settlementRepository.saveAll(settlements);
         jdbcTemplate.update("update settlement set status = 'COMPLETED', completed_at = ?", Timestamp.valueOf(paidAt));

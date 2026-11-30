@@ -268,7 +268,7 @@ class SettlementReconciliationIntegrationTest {
     // 판매액 30000, 수수료 1500, 부담금 0 → 정산금 28500 (PENDING)
     private Settlement saveSettlement() {
         return settlementRepository.save(Settlement.createSettlement(++sellerOrderSeq, SELLER_ID,
-                new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, LocalDateTime.now(), "몬스테라"));
+                new BigDecimal("30000"), new BigDecimal("3000"), BigDecimal.ZERO, LocalDateTime.now(), "몬스테라", null));
     }
 
     private void setStatus(Settlement settlement, SettlementStatus status, LocalDateTime completedAt) {
