@@ -1,0 +1,50 @@
+{
+  "start": "2026-11-30T01:03:30+09:00",
+  "end": "2026-11-30T01:10:30+09:00",
+  "results": {
+    "chatbot-stream": {
+      "counts": {
+        "answer": 39.66666666666667,
+        "embedding": 38.5,
+        "first_delta": 39.66666666666667,
+        "history": 1.1666666666666667,
+        "product_search": 38.5,
+        "save": 39.66666666666667,
+        "search": 38.5,
+        "species_search": 38.5,
+        "total": 39.66666666666667
+      },
+      "p50": {
+        "species_search": 0.008213844375,
+        "total": 1.3186303099473684,
+        "answer": 1.312351118,
+        "embedding": 0.002578125,
+        "first_delta": 0.6710886385,
+        "history": 0.0025,
+        "product_search": 0.007969176699999999,
+        "save": 0.0067108858,
+        "search": 0.0102061383
+      },
+      "p95": {
+        "embedding": 0.004898437499999999,
+        "first_delta": 2.20117073815,
+        "history": 0.00475,
+        "product_search": 0.013212055449999998,
+        "search": 0.016474293466666665,
+        "total": 2.91699862015,
+        "answer": 2.91699862015,
+        "save": 0.016287879600000003,
+        "species_search": 0.015868448399999992
+      },
+      "fail_counts": {},
+      "fail_p95": {},
+      "http_p50": 1.3322352258333332,
+      "http_p95": 2.91699862015,
+      "slowest": "answer"
+    },
+    "embedding_cache": {
+      "hit": 38.5,
+      "miss": 0.0
+    }
+  }
+}
