@@ -81,16 +81,22 @@ public class GlobalExceptionHandler {
 
     // 지원하지 않는 요청 본문 형식 (예: JSON API에 Content-Type: text/plain)
     // 없으면 아래 Exception 핸들러가 잡아 클라이언트 실수가 500 + 에러 로그가 됨
+    // 지원하는 형식을 Accept(PATCH면 Accept-Patch도) 헤더로 알려 줌 (Spring 예외가 만들어 둔 헤더를 그대로 전달)
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException e) {
-        return toResponse(CommonErrorCode.UNSUPPORTED_MEDIA_TYPE);
+        CommonErrorCode errorCode = CommonErrorCode.UNSUPPORTED_MEDIA_TYPE;
+        return ResponseEntity.status(errorCode.getStatus())
+                .headers(e.getHeaders())
+                .body(ApiResponse.error(errorCode));
     }
 
     // 클라이언트가 받을 수 있는 형식(Accept)으로 응답할 수 없음 (예: Accept: text/html)
-    // JSON 본문을 붙이면 그 본문도 쓸 수 없으므로 본문 없이 406만 보냄
+    // JSON 본문을 붙이면 그 본문도 쓸 수 없으므로 본문 없이 406만 보내고, 응답할 수 있는 형식은 Accept 헤더로 알려 줌
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
     public ResponseEntity<Void> handleNotAcceptable(HttpMediaTypeNotAcceptableException e) {
-        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).build();
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .headers(e.getHeaders())
+                .build();
     }
 
     // 다른 서비스에 연결하지 못함 (재시도해도 안전)
