@@ -4,6 +4,7 @@ import com.justcommit.backend.product.product.application.ProductEventPublisher;
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.product.ProductResult;
 import com.justcommit.backend.product.ProductStatus;
+import com.justcommit.backend.product.member.domain.MemberReplica;
 import com.justcommit.backend.product.client.member.MemberQuery;
 import com.justcommit.backend.product.exception.ProductErrorCode;
 import com.justcommit.backend.product.image.application.ProductImageCleaner;
@@ -434,6 +435,21 @@ public class  ProductServiceTest {
 
         //then : 응답확인 - sellerName 이 일치하는지
         assertThat(response.sellerName()).isEqualTo("판매자1");
+        assertThat(response.sellerWithdrawn()).isFalse();
+    }
+
+    @Test
+    @DisplayName("#732 탈퇴한 판매자의 상품 상세는 sellerWithdrawn=true (화면이 「상점 보기」를 숨김)")
+    void getProductDetailWithWithdrawnSeller() {
+        Product product = product(ProductStatus.SOLD_OUT);   // 탈퇴해도 판매 완료 상품은 남아 주문 내역에서 열림
+        given(productRepository.findWithDetailById(PRODUCT_ID)).willReturn(Optional.of(product));
+        given(memberQuery.getNickname(SELLER_ID)).willReturn(MemberReplica.WITHDRAWN_NICKNAME);
+        given(memberQuery.isWithdrawn(SELLER_ID)).willReturn(true);
+
+        ProductDetailResponse response = productService.getProductDetail(PRODUCT_ID, null);
+
+        assertThat(response.sellerName()).isEqualTo(MemberReplica.WITHDRAWN_NICKNAME);
+        assertThat(response.sellerWithdrawn()).isTrue();
     }
 
     // ── 다른 모듈용 조회 (ProductQuery) ─────────────────

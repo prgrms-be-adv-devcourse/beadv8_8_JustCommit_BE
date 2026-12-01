@@ -34,6 +34,14 @@ class MemberReplicaQuery implements MemberQuery {
                 .orElse(null);
     }
 
+    // 탈퇴 여부는 닉네임(「탈퇴한 회원」)이 아니라 withdrawn으로 판단: 같은 닉네임을 쓰는 회원이 있을 수 있음
+    @Override
+    public boolean isWithdrawn(Long memberId) {
+        return memberReplicaRepository.findById(memberId)
+                .map(MemberReplica::isWithdrawn)
+                .orElse(false);
+    }
+
     // findAllById → WHERE member_id IN (...) 한 번. 없는 회원은 빠지고, 기본 이름은 부르는 쪽이 정함
     @Override
     public Map<Long, String> getNicknames(Collection<Long> memberIds) {

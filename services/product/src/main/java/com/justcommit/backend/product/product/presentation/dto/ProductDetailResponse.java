@@ -11,6 +11,7 @@ public record ProductDetailResponse(
         Long productId,
         Long sellerId,
         String sellerName,
+        boolean sellerWithdrawn,    // 탈퇴한 판매자 (#732). 상점(GET sellers/{id})이 404라 화면은 「상점 보기」를 숨김
         String title,
         String description,
         BigDecimal price,
@@ -27,11 +28,12 @@ public record ProductDetailResponse(
         LocalDateTime updatedAt
 ) {
 
-    public static ProductDetailResponse from(Product product, String sellerName) {
+    public static ProductDetailResponse from(Product product, String sellerName, boolean sellerWithdrawn) {
         return new ProductDetailResponse(
                 product.getId(),
                 product.getSellerId(),
                 sellerName,
+                sellerWithdrawn,
                 product.getTitle(),
                 product.getDescription(),
                 product.getPrice(),
