@@ -9,7 +9,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 // 회원 정보는 member를 부르지 않고 market의 회원 복제본(member.events.v1로 채움)에서 읽는다 (#275)
 @Slf4j
@@ -65,6 +67,17 @@ class ReplicaMemberClient implements MemberQuery {
     return memberReplicaRepository.findById(memberId)
         .map(MemberReplica::isWithdrawn)
         .orElse(false);
+  }
+
+  @Override
+  public Set<Long> getWithdrawnIds(Collection<Long> memberIds) {
+    Set<Long> withdrawnIds = new HashSet<>();
+    for (MemberReplica replica : memberReplicaRepository.findAllById(memberIds)) {
+      if (replica.isWithdrawn()) {
+        withdrawnIds.add(replica.getMemberId());
+      }
+    }
+    return withdrawnIds;
   }
 
   private static String displayName(MemberReplica replica) {
