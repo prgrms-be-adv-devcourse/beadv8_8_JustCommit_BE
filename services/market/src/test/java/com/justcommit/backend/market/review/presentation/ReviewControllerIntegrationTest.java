@@ -57,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
@@ -377,6 +378,7 @@ class ReviewControllerIntegrationTest {
     long reviewId = insertReview(sellerOrderId, "4.5", "GOOD_PRICE");
     insertReviewBy(sellerOrder(99L, LocalDateTime.now().minusDays(1), "CONFIRMED"), 99L, LocalDateTime.now()); // 남의 리뷰
     when(memberQuery.getNicknames(anyCollection())).thenReturn(Map.of(SELLER_ID, "베란다정원"));
+    when(memberQuery.getWithdrawnIds(anyCollection())).thenReturn(Set.of(SELLER_ID));
 
     mockMvc.perform(get("/api/v1/reviews/me"))
       .andExpect(status().isOk())
@@ -385,6 +387,7 @@ class ReviewControllerIntegrationTest {
       .andExpect(jsonPath("$.data.content[0].reviewId").value(reviewId))
       .andExpect(jsonPath("$.data.content[0].sellerId").value(SELLER_ID))
       .andExpect(jsonPath("$.data.content[0].sellerNickname").value("베란다정원"))
+      .andExpect(jsonPath("$.data.content[0].sellerWithdrawn").value(true))
       .andExpect(jsonPath("$.data.content[0].orderedAt").isNotEmpty())
       .andExpect(jsonPath("$.data.content[0].tags[0]").value("GOOD_PRICE"))
       .andExpect(jsonPath("$.data.content[0].productNames[0]").value("몬스테라0"))
@@ -470,6 +473,7 @@ class ReviewControllerIntegrationTest {
   void writableListThenWriteAndDelete() throws Exception {
     long sellerOrderId = sellerOrder(BUYER_ID, LocalDateTime.now().minusDays(1), "CONFIRMED", "CANCELLED");
     when(memberQuery.getNicknames(anyCollection())).thenReturn(Map.of(SELLER_ID, "베란다정원"));
+    when(memberQuery.getWithdrawnIds(anyCollection())).thenReturn(Set.of(SELLER_ID));
 
     mockMvc.perform(get("/api/v1/reviews/writable"))
       .andExpect(status().isOk())
@@ -478,6 +482,7 @@ class ReviewControllerIntegrationTest {
       .andExpect(jsonPath("$.data[0].sellerOrderId").value(sellerOrderId))
       .andExpect(jsonPath("$.data[0].sellerId").value(SELLER_ID))
       .andExpect(jsonPath("$.data[0].sellerNickname").value("베란다정원"))
+      .andExpect(jsonPath("$.data[0].sellerWithdrawn").value(true))
       .andExpect(jsonPath("$.data[0].orderedAt").isNotEmpty())
       .andExpect(jsonPath("$.data[0].confirmedAt").isNotEmpty())
       .andExpect(jsonPath("$.data[0].writableUntil").isNotEmpty())
@@ -523,7 +528,9 @@ class ReviewControllerIntegrationTest {
       .andExpect(jsonPath("$.data.summary.writtenCount").value(0))
       .andExpect(jsonPath("$.data.summary.writableCount").value(2))
       .andExpect(jsonPath("$.data.summary.nextWritable.sellerOrderId").value(earlierDeadline))
+      .andExpect(jsonPath("$.data.summary.nextWritable.sellerWithdrawn").value(false))
       .andExpect(jsonPath("$.data.sellerOrders.length()").value(2))
+      .andExpect(jsonPath("$.data.sellerOrders[0].sellerWithdrawn").value(false))
       .andExpect(jsonPath("$.data.sellerOrders[0].reviewStatus").value("WRITABLE"))
       .andExpect(jsonPath("$.data.sellerOrders[0].writableUntil").isNotEmpty())
       .andExpect(jsonPath("$.data.sellerOrders[0].review").value(nullValue()));

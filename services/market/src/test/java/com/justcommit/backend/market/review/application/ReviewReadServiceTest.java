@@ -30,6 +30,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -138,12 +139,15 @@ class ReviewReadServiceTest {
     when(reviewRepository.findSellerOrderIdsIn(List.of(30L, 20L, 40L, 60L))).thenReturn(List.of(60L));
     when(orderQuery.getConfirmedProductNames(List.of(40L, 20L, 30L))).thenReturn(Map.of());
     when(memberQuery.getNicknames(List.of(SELLER_ID))).thenReturn(Map.of(SELLER_ID, "베란다정원"));
+    when(memberQuery.getWithdrawnIds(List.of(SELLER_ID))).thenReturn(Set.of(SELLER_ID));
 
     var writable = reviewReadService.writableSellerOrders(10L, NOW);
 
     assertThat(writable).extracting(response -> response.sellerOrderId()).containsExactly(40L, 20L, 30L);
     assertThat(writable.get(0).writableUntil()).isEqualTo(NOW.plusHours(2));
     assertThat(writable.get(0).productNames()).isEmpty();
+    assertThat(writable).allSatisfy(response -> assertThat(response.sellerWithdrawn()).isTrue());
+    verify(memberQuery).getWithdrawnIds(List.of(SELLER_ID)); // 판매자마다가 아니라 한 번에
   }
 
   @Test
@@ -192,10 +196,12 @@ class ReviewReadServiceTest {
     when(reviewRepository.findBySellerOrderIdIn(any())).thenReturn(List.of());
     when(orderQuery.getConfirmedProductNames(any())).thenReturn(Map.of());
     when(memberQuery.getNicknames(any())).thenReturn(Map.of());
+    when(memberQuery.getWithdrawnIds(any())).thenReturn(Set.of(20L));
 
     OrderReviewStatusResponse.Summary summary = reviewReadService.orderReviewStatus(10L, 1L, NOW).summary();
     assertThat(summary.writableCount()).isEqualTo(2);
     assertThat(summary.nextWritable().sellerOrderId()).isEqualTo(40L);
+    assertThat(summary.nextWritable().sellerWithdrawn()).isTrue();
 
     assertThat(reviewReadService.orderReviewStatus(10L, 2L, NOW).summary().nextWritable()).isNull();
   }

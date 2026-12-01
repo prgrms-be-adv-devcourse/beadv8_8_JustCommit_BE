@@ -240,6 +240,7 @@ class ReviewReadServiceIntegrationTest {
     MyReviewResponse olderReview = page.content().get(1);
     assertThat(olderReview.sellerId()).isEqualTo(SELLER_ID);
     assertThat(olderReview.sellerNickname()).isEqualTo("베란다정원");
+    assertThat(olderReview.sellerWithdrawn()).isFalse();
     assertThat(olderReview.orderId()).isEqualTo(orderId);
     assertThat(olderReview.orderedAt()).isEqualTo(orderedAt);
     assertThat(olderReview.rating()).isEqualByComparingTo("4.5");
@@ -250,6 +251,7 @@ class ReviewReadServiceIntegrationTest {
     // 삭제 기한이 지난 리뷰도 목록에는 남는다
     assertThat(olderReview.deletableUntil()).isBefore(LocalDateTime.now());
     assertThat(page.content().get(0).sellerNickname()).isEqualTo("탈퇴한 회원");
+    assertThat(page.content().get(0).sellerWithdrawn()).isTrue();
     assertThat(page.content().get(0).orderedAt()).isNull(); // 주문 정보가 없는 리뷰
   }
 
@@ -292,10 +294,12 @@ class ReviewReadServiceIntegrationTest {
     WritableReviewResponse first = writable.get(0);
     assertThat(first.sellerId()).isEqualTo(OTHER_SELLER_ID);
     assertThat(first.sellerNickname()).isEqualTo("탈퇴한 회원");
+    assertThat(first.sellerWithdrawn()).isTrue();
     assertThat(first.confirmedAt()).isEqualTo(WRITABLE_NOW.minusHours(72).plusSeconds(1));
     assertThat(first.writableUntil()).isEqualTo(WRITABLE_NOW.plusSeconds(1));
     WritableReviewResponse partialOrder = writable.get(1);
     assertThat(partialOrder.sellerNickname()).isEqualTo("베란다정원");
+    assertThat(partialOrder.sellerWithdrawn()).isFalse();
     assertThat(partialOrder.productNames()).containsExactly("몬스테라"); // 취소 상품은 빠짐
     assertThat(partialOrder.orderId()).isEqualTo(orderIdOf(partial));
     assertThat(partialOrder.orderedAt()).isEqualTo(
@@ -361,6 +365,8 @@ class ReviewReadServiceIntegrationTest {
   @DisplayName("주문별 리뷰 상태 (#644): 6가지 상태와 우선순위, 삭제한 리뷰는 내용 없음, 건수 · 다음 판매자, 같은 기준 시각의 #585 목록과 WRITABLE이 같다")
   void orderReviewStatus() {
     replica(30L, "초록손", false);
+    replica(31L, "탈퇴한 회원", false); // 닉네임만 같고 탈퇴하지 않은 판매자
+    replica(38L, null, true);
     List<Long> ids = multiSellerOrder(10L,
       new Seller(30L, WRITABLE_NOW.minusHours(1), "CONFIRMED"),            // 0 작성 가능
       new Seller(31L, null, "NORMAL"),                                   // 1 확정 전
@@ -387,6 +393,10 @@ class ReviewReadServiceIntegrationTest {
       SellerOrderReviewStatus.WRITABLE);
     SellerOrderReview writable = response.sellerOrders().get(0);
     assertThat(writable.sellerNickname()).isEqualTo("초록손");
+    assertThat(writable.sellerWithdrawn()).isFalse();
+    assertThat(response.sellerOrders().get(1).sellerWithdrawn()).isFalse(); // 닉네임이 「탈퇴한 회원」이어도 false
+    assertThat(response.sellerOrders().get(2).sellerWithdrawn()).isFalse(); // 복제본 없음
+    assertThat(response.sellerOrders().get(8).sellerWithdrawn()).isTrue();
     assertThat(writable.productNames()).containsExactly("상품0");
     assertThat(writable.writableUntil()).isEqualTo(WRITABLE_NOW.plusHours(71));
     assertThat(writable.review()).isNull();
@@ -405,6 +415,7 @@ class ReviewReadServiceIntegrationTest {
     assertThat(response.summary().writableCount()).isEqualTo(2);
     assertThat(response.summary().nextWritable().sellerOrderId()).isEqualTo(ids.get(8));
     assertThat(response.summary().nextWritable().writableUntil()).isEqualTo(WRITABLE_NOW.plusHours(1));
+    assertThat(response.summary().nextWritable().sellerWithdrawn()).isTrue();
 
     // 같은 기준 시각의 작성 가능 목록(#585)과 WRITABLE이 같다
     List<Long> writableIds = response.sellerOrders().stream()

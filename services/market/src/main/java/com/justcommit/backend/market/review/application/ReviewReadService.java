@@ -78,16 +78,19 @@ public class ReviewReadService {
     Page<Review> page = reviewRepository.findByBuyerIdAndDeletedAtIsNull(buyerId, pageable);
     List<Review> reviews = page.getContent();
     if (reviews.isEmpty()) {
-      return PagingResponse.from(page.map(review -> toMyResponse(review, Map.of(), Map.of(), Map.of(), Map.of())));
+      return PagingResponse.from(page.map(review ->
+        toMyResponse(review, Map.of(), Map.of(), Map.of(), Map.of(), Set.of())));
     }
     Map<Long, List<ReviewTag>> tags = tagsByReview(reviews.stream().map(Review::getId).toList());
     Map<Long, List<String>> productNames = orderQuery.getConfirmedProductNames(
       reviews.stream().map(Review::getSellerOrderId).distinct().toList());
     Map<Long, LocalDateTime> orderedAts = orderQuery.getOrderedAts(
       reviews.stream().map(Review::getOrderId).distinct().toList());
-    Map<Long, String> nicknames = memberQuery.getNicknames(
-      reviews.stream().map(Review::getSellerId).distinct().toList());
-    return PagingResponse.from(page.map(review -> toMyResponse(review, tags, productNames, orderedAts, nicknames)));
+    List<Long> sellerIds = reviews.stream().map(Review::getSellerId).distinct().toList();
+    Map<Long, String> nicknames = memberQuery.getNicknames(sellerIds);
+    Set<Long> withdrawnSellerIds = memberQuery.getWithdrawnIds(sellerIds);
+    return PagingResponse.from(page.map(review ->
+      toMyResponse(review, tags, productNames, orderedAts, nicknames, withdrawnSellerIds)));
   }
 
   // 작성 가능한 주문 목록 (#585). 작성 마감이 가까운 순, 마감이 같으면 판매자 주문 id 순
@@ -119,11 +122,13 @@ public class ReviewReadService {
     }
     Map<Long, List<String>> productNames = orderQuery.getConfirmedProductNames(
       writable.stream().map(ReviewableSellerOrder::sellerOrderId).toList());
-    Map<Long, String> nicknames = memberQuery.getNicknames(
-      writable.stream().map(ReviewableSellerOrder::sellerId).distinct().toList());
+    List<Long> sellerIds = writable.stream().map(ReviewableSellerOrder::sellerId).distinct().toList();
+    Map<Long, String> nicknames = memberQuery.getNicknames(sellerIds);
+    Set<Long> withdrawnSellerIds = memberQuery.getWithdrawnIds(sellerIds);
     return writable.stream()
       .map(candidate -> new WritableReviewResponse(candidate.sellerOrderId(), candidate.orderId(), candidate.sellerId(),
-        nicknames.get(candidate.sellerId()), candidate.orderedAt(), candidate.confirmedAt(),
+        nicknames.get(candidate.sellerId()), withdrawnSellerIds.contains(candidate.sellerId()),
+        candidate.orderedAt(), candidate.confirmedAt(),
         Review.writableUntil(candidate.confirmedAt()), productNames.getOrDefault(candidate.sellerOrderId(), List.of())))
       .toList();
   }
@@ -148,8 +153,9 @@ public class ReviewReadService {
       .filter(review -> review.getDeletedAt() == null).map(Review::getId).toList();
     Map<Long, List<ReviewTag>> tags = visibleReviewIds.isEmpty() ? Map.of() : tagsByReview(visibleReviewIds);
     Map<Long, List<String>> productNames = orderQuery.getConfirmedProductNames(sellerOrderIds);
-    Map<Long, String> nicknames = memberQuery.getNicknames(
-      targets.stream().map(OrderReviewTarget::sellerId).distinct().toList());
+    List<Long> sellerIds = targets.stream().map(OrderReviewTarget::sellerId).distinct().toList();
+    Map<Long, String> nicknames = memberQuery.getNicknames(sellerIds);
+    Set<Long> withdrawnSellerIds = memberQuery.getWithdrawnIds(sellerIds);
 
     List<SellerOrderReview> sellerOrders = targets.stream().map(target -> {
       Review review = reviews.get(target.sellerOrderId());
@@ -159,6 +165,7 @@ public class ReviewReadService {
           tags.getOrDefault(review.getId(), List.of()), review.getCreatedAt())
         : null;
       return new SellerOrderReview(target.sellerOrderId(), target.sellerId(), nicknames.get(target.sellerId()),
+        withdrawnSellerIds.contains(target.sellerId()),
         productNames.getOrDefault(target.sellerOrderId(), List.of()), target.confirmedAt(),
         target.confirmedAt() == null ? null : Review.writableUntil(target.confirmedAt()), status, written);
     }).toList();
@@ -206,7 +213,7 @@ public class ReviewReadService {
       .filter(sellerOrder -> sellerOrder.reviewStatus() == SellerOrderReviewStatus.WRITABLE)
       .min(Comparator.comparing(SellerOrderReview::writableUntil).thenComparing(SellerOrderReview::sellerOrderId))
       .map(sellerOrder -> new NextWritable(sellerOrder.sellerOrderId(), sellerOrder.sellerId(),
-        sellerOrder.sellerNickname(), sellerOrder.writableUntil()))
+        sellerOrder.sellerNickname(), sellerOrder.sellerWithdrawn(), sellerOrder.writableUntil()))
       .orElse(null);
     return new Summary(target, written, writable, next);
   }
@@ -260,8 +267,10 @@ public class ReviewReadService {
   }
 
   private static MyReviewResponse toMyResponse(Review review, Map<Long, List<ReviewTag>> tags,
-    Map<Long, List<String>> productNames, Map<Long, LocalDateTime> orderedAts, Map<Long, String> nicknames) {
+    Map<Long, List<String>> productNames, Map<Long, LocalDateTime> orderedAts, Map<Long, String> nicknames,
+    Set<Long> withdrawnSellerIds) {
     return new MyReviewResponse(review.getId(), review.getSellerId(), nicknames.get(review.getSellerId()),
+      withdrawnSellerIds.contains(review.getSellerId()),
       review.getOrderId(), orderedAts.get(review.getOrderId()), review.getRating(), review.getContent(),
       tags.getOrDefault(review.getId(), List.of()), productNames.getOrDefault(review.getSellerOrderId(), List.of()),
       review.getCreatedAt(), review.deletableUntil());
