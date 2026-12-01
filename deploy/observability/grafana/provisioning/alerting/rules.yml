@@ -589,6 +589,108 @@ groups:
     labels:
       team: replant
     isPaused: false
+  - uid: replant-cash-out-review-required
+    title: 인출 확인 필요
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: max(payment_cash_outs_review_required)
+        instant: true
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    for: 0s
+    noDataState: OK
+    execErrState: Error
+    annotations:
+      summary: 'REVIEW_REQUIRED 인출 {{ $values.A.Value }}건 — cash_out.last_error 확인 후 docs/infra/cash-out-review-runbook.md 순서대로 처리'
+    labels:
+      team: replant
+    isPaused: false
+  - uid: replant-cash-out-pending-stuck
+    title: 인출 결과 불명 지연
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: max(payment_cash_outs_pending_oldest_age_seconds)
+        instant: true
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 600
+    for: 0s
+    noDataState: OK
+    execErrState: Error
+    annotations:
+      summary: '가장 오래된 PENDING 인출이 {{ $values.A.Value }}초째 확정되지 않음 — 모의 은행 상태와 payment 「은행 결과 불명」 로그 확인'
+    labels:
+      team: replant
+    isPaused: false
+  - uid: replant-bank-unauthorized
+    title: 은행 인증 실패
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: sum(increase(payment_bank_unauthorized_total[5m]))
+        instant: true
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    for: 0s
+    noDataState: OK
+    execErrState: Error
+    annotations:
+      summary: '모의 은행이 401을 {{ $values.A.Value }}번 돌려줌(5분) — payment BANK_API_KEY와 은행 키 확인. 인출은 PENDING으로 남아 5분마다 다시 조회하므로 키를 고치면 저절로 이어짐 (docs/infra/cash-out-review-runbook.md)'
+    labels:
+      team: replant
+    isPaused: false
   - uid: replant-kakao-unlink-receive-failed
     title: 카카오 연결 해제 웹훅 저장 실패
     condition: C
