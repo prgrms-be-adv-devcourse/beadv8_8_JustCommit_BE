@@ -634,7 +634,9 @@ groups:
       datasourceUid: prometheus
       model:
         refId: A
-        expr: max(payment_cash_outs_pending_oldest_age_seconds)
+        # 신청 시각(epoch 초)으로 나이를 여기서 계산한다. 가장 오래된 값은 가장 작은 값이라 min (갱신이 멈춘 파드도 잡히게)
+        # PENDING이 없는 파드는 0이라 집계 전에 > 0으로 거른다. 모두 0이면 데이터 없음(OK)
+        expr: time() - min(payment_cash_outs_pending_oldest_requested_timestamp_seconds > 0)
         instant: true
         intervalMs: 60000
         maxDataPoints: 43200
