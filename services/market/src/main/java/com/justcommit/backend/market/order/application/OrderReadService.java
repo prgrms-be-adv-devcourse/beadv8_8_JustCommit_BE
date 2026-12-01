@@ -98,9 +98,12 @@ public class OrderReadService implements OrderQuery {
         Map<Long, ReturnTimeline> returns = returnTimelinesByItem(sellerOrderIds);
         Map<Long, String> thumbnails = thumbnailsByProduct(items.values().stream()
                 .flatMap(List::stream).map(OrdersItemResult::productId).toList());
+        Set<Long> withdrawnSellerIds = memberQuery.getWithdrawnIds(
+                sellerOrderEntities.stream().map(SellerOrder::getSellerId).distinct().toList());
         List<OrderDetailResponse.SellerOrderDetail> sellerOrders = sellerOrderEntities.stream()
                 .map(sellerOrder -> toBuyerDetail(toResult(sellerOrder, items, shipments), order.getStatus(),
-                        shipments.get(sellerOrder.getId()), thumbnails, returns))
+                        shipments.get(sellerOrder.getId()), thumbnails, returns,
+                        withdrawnSellerIds.contains(sellerOrder.getSellerId())))
                 .toList();
         return new OrderDetailResponse(order.getId(), order.getOrderNo(), order.getTotalAmount(),
                 order.getItemCount(), order.getStatus(), order.getCreatedAt(), order.getRecipientName(),
@@ -377,14 +380,15 @@ public class OrderReadService implements OrderQuery {
 
     private OrderDetailResponse.SellerOrderDetail toBuyerDetail(SellerOrderResult seller, OrderStatus orderStatus,
                                                                 ShipmentResult shipment, Map<Long, String> thumbnails,
-                                                                Map<Long, ReturnTimeline> returns) {
+                                                                Map<Long, ReturnTimeline> returns,
+                                                                boolean sellerWithdrawn) {
         boolean delivered = "DELIVERED".equals(seller.shipmentStatus());
         List<OrderDetailResponse.OrderItemDetail> items = seller.items().stream()
                 .map(item -> OrderDetailResponse.OrderItemDetail.of(item,
                         orderStatus == OrderStatus.PAID && delivered && item.status() == OrderItemStatus.NORMAL,
                         thumbnails.get(item.productId()), returns.get(item.id())))
                 .toList();
-        return new OrderDetailResponse.SellerOrderDetail(seller.id(), seller.sellerId(), items,
+        return new OrderDetailResponse.SellerOrderDetail(seller.id(), seller.sellerId(), sellerWithdrawn, items,
                 seller.totalAmount(), seller.confirmedAt(), seller.shippingFee(), seller.shipmentId(),
                 seller.shipmentStatus(),
                 shipment == null ? null : shipment.bookedAt(),

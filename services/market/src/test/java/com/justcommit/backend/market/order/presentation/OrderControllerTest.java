@@ -199,7 +199,7 @@ class OrderControllerTest {
                 .thenReturn(new OrderDetailResponse(9L, "ORD-test", new BigDecimal("13000"), 1,
                         OrderStatus.PAID, LocalDateTime.of(2026, 10, 9, 12, 0), "구매자",
                         "01012345678", "12345", "서울시", null,
-                        List.of(new OrderDetailResponse.SellerOrderDetail(7L, 20L,
+                        List.of(new OrderDetailResponse.SellerOrderDetail(7L, 20L, true,
                                 List.of(OrderDetailResponse.OrderItemDetail.of(new OrdersItemResult(5L, 101L, "몬스테라",
                                         new BigDecimal("10000"), OrderItemStatus.NORMAL), true,
                                         "https://img/monstera.jpg", null)),
@@ -211,6 +211,7 @@ class OrderControllerTest {
         mockMvc.perform(get("/api/v1/orders/9"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.orderNo").value("ORD-test"))
+                .andExpect(jsonPath("$.sellerOrders[0].sellerWithdrawn").value(true))
                 .andExpect(jsonPath("$.sellerOrders[0].shipmentStatus").value("DELIVERED"))
                 .andExpect(jsonPath("$.sellerOrders[0].items[0].purchaseConfirmable").value(true));
 
