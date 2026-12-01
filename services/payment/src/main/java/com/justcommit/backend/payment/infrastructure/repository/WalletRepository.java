@@ -18,6 +18,10 @@ public interface WalletRepository extends JpaRepository<Wallet, Long> {
     @Query("select w from Wallet w where w.memberId = :memberId")
     Optional<Wallet> findByMemberIdForUpdate(@Param("memberId") Long memberId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select w from Wallet w where w.id = :id")
+    Optional<Wallet> findByIdForUpdate(@Param("id") Long id);
+
     // 시스템 지갑(HOLDING · REVENUE)만 조회한다. MEMBER는 여러 개라 쓰지 않는다
     Optional<Wallet> findByWalletType(WalletType walletType);
 

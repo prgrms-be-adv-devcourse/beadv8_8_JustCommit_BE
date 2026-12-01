@@ -2,8 +2,10 @@ package com.justcommit.backend.payment.application.cashout;
 
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.common.testcontainers.SharedPostgres;
+import com.justcommit.backend.payment.application.MemberWalletDepositor;
 import com.justcommit.backend.payment.client.member.MemberAccount;
 import com.justcommit.backend.payment.client.member.MemberAccountClient;
+import com.justcommit.backend.payment.config.CashOutRecoveryConfig;
 import com.justcommit.backend.payment.config.ClockConfig;
 import com.justcommit.backend.payment.config.JpaAuditingConfig;
 import com.justcommit.backend.payment.domain.CashOut;
@@ -14,13 +16,15 @@ import com.justcommit.backend.payment.domain.Wallet;
 import com.justcommit.backend.payment.domain.WalletTransaction;
 import com.justcommit.backend.payment.domain.exception.PaymentErrorCode;
 import com.justcommit.backend.payment.infrastructure.bank.BankTransferClient;
+import com.justcommit.backend.payment.infrastructure.bank.BankTransferOutcome;
 import com.justcommit.backend.payment.infrastructure.bank.BankTransferRequest;
-import com.justcommit.backend.payment.infrastructure.bank.BankTransferResult;
 import com.justcommit.backend.payment.infrastructure.crypto.AccountNoCipher;
 import com.justcommit.backend.payment.infrastructure.crypto.PaymentKeyCipher;
+import com.justcommit.backend.payment.infrastructure.metrics.CashOutMetrics;
 import com.justcommit.backend.payment.infrastructure.repository.CashOutRepository;
 import com.justcommit.backend.payment.infrastructure.repository.WalletRepository;
 import com.justcommit.backend.payment.infrastructure.repository.WalletTransactionRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -61,7 +65,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
-import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -71,7 +75,8 @@ import static org.mockito.Mockito.verify;
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaAuditingConfig.class, ClockConfig.class, AccountNoCipher.class, PaymentKeyCipher.class,
-        CashOutService.class, CashOutFacade.class})
+        CashOutService.class, CashOutFacade.class, MemberWalletDepositor.class, CashOutRecoveryConfig.class,
+        CashOutMetrics.class, SimpleMeterRegistry.class})
 @Testcontainers(disabledWithoutDocker = true)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @ExtendWith(OutputCaptureExtension.class)
@@ -110,6 +115,7 @@ class CashOutIntegrationTest {
         cashOutRepository.deleteAllInBatch();
         walletTransactionRepository.deleteAllInBatch();
         jdbcTemplate.update("delete from wallet where wallet_type = 'MEMBER'");
+        jdbcTemplate.update("update wallet set balance = 0 where wallet_type = 'REVENUE'");
     }
 
     // ===== 성공 =====
@@ -242,14 +248,14 @@ class CashOutIntegrationTest {
         assertNothingChanged("10000");
     }
 
-    // ===== 은행 예외 =====
+    // ===== 은행 결과 =====
 
     @Test
-    @DisplayName("은행 지급이 예외면 잔액은 차감된 채 인출 건 PENDING으로 남고, 로그에 계좌 원문이 없다")
-    void bankFailureKeepsPending(CapturedOutput output) {
+    @DisplayName("은행 지급 결과 불명이면 잔액은 차감된 채 인출 건 PENDING으로 남고, 로그에 계좌 원문이 없다")
+    void bankUnknownKeepsPending(CapturedOutput output) {
         saveWallet("10000");
-        // 이미 걸린 응답이 다시 불리지 않게 willThrow().given() 형태로 바꾼다
-        willThrow(new IllegalStateException("bank down: account " + ACCOUNT_NO))
+        // 이미 걸린 응답이 다시 불리지 않게 willReturn().given() 형태로 바꾼다
+        willReturn(new BankTransferOutcome.Unknown("POST 500 INTERNAL_ERROR"))
                 .given(bankTransferClient).transfer(any());
 
         CashOutResult result = cashOutFacade.requestCashOut(MEMBER_ID, "key-1", new BigDecimal("3000"));
@@ -259,9 +265,116 @@ class CashOutIntegrationTest {
         CashOut cashOut = cashOutRepository.findById(result.cashOutId()).orElseThrow();
         assertThat(cashOut.getStatus()).isEqualTo(CashOutStatus.PENDING);
         assertThat(cashOut.getCompletedAt()).isNull();
+        assertThat(cashOut.getNextAttemptAt()).isAfter(cashOut.getRequestedAt());
         assertThat(walletTransactionRepository.count()).isEqualTo(1);
 
-        assertThat(output).contains("인출 지급 실패").doesNotContain(ACCOUNT_NO);
+        assertThat(output).contains("인출 지급 결과 불명").doesNotContain(ACCOUNT_NO);
+    }
+
+    @Test
+    @DisplayName("확정 실패면 FAILED, 잔액 복원, CASH_OUT_RESTORE 1행(ref_id = 인출 건 ID), last_error는 failureCode")
+    void definiteFailureRestoresBalance() {
+        saveWallet("10000");
+        willReturn(new BankTransferOutcome.Failed("tr-1", "INVALID_ACCOUNT"))
+                .given(bankTransferClient).transfer(any());
+
+        CashOutResult result = cashOutFacade.requestCashOut(MEMBER_ID, "key-1", new BigDecimal("3000"));
+
+        assertThat(result.status()).isEqualTo(CashOutStatus.FAILED);
+        assertThat(balance()).isEqualByComparingTo("10000");
+        CashOut cashOut = cashOutRepository.findById(result.cashOutId()).orElseThrow();
+        assertThat(cashOut.getLastError()).isEqualTo("INVALID_ACCOUNT");
+        assertThat(cashOut.getNextAttemptAt()).isNull();
+        WalletTransaction restore = walletTransactionRepository
+                .findByWallet_IdAndRefTypeAndRefId(cashOut.getWalletId(), RefType.CASH_OUT_RESTORE, cashOut.getId())
+                .orElseThrow();
+        assertThat(restore.getStatus()).isEqualTo(TransactionStatus.IN);
+        assertThat(restore.getAmount()).isEqualByComparingTo("3000");
+        assertThat(restore.getBalanceAfter()).isEqualByComparingTo("10000");
+        assertThat(walletTransactionRepository.count()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("확정 실패 복원 때 미수금이 생겨 있으면 다른 입금처럼 미수금을 먼저 차감한다")
+    void definiteFailureCollectsReceivableFirst() {
+        saveWallet("10000");
+        willAnswer(invocation -> {
+            // 신청 뒤 지급 결과가 오기 전에 마이너스 정산으로 미수금 1000이 생긴 상황
+            jdbcTemplate.update("update wallet set receivable = 1000 where member_id = ?", MEMBER_ID);
+            return new BankTransferOutcome.Failed("tr-1", "ACCOUNT_HOLDER_MISMATCH");
+        }).given(bankTransferClient).transfer(any());
+
+        CashOutResult result = cashOutFacade.requestCashOut(MEMBER_ID, "key-1", new BigDecimal("3000"));
+
+        assertThat(result.status()).isEqualTo(CashOutStatus.FAILED);
+        Wallet wallet = walletRepository.findByMemberId(MEMBER_ID).orElseThrow();
+        assertThat(wallet.getBalance()).isEqualByComparingTo("9000");
+        assertThat(wallet.getReceivable()).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "select balance from wallet where wallet_type = 'REVENUE'", BigDecimal.class))
+                .isEqualByComparingTo("1000");
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from wallet_transaction where ref_type = 'RECEIVABLE_COLLECTION'", Integer.class))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("확인 필요 응답이면 REVIEW_REQUIRED, 잔액은 차감된 채로, 원장 행 없음, last_error는 응답 코드")
+    void reviewRequiredKeepsBalance() {
+        saveWallet("10000");
+        willReturn(new BankTransferOutcome.ReviewRequired("POST 409 IDEMPOTENCY_KEY_REUSED"))
+                .given(bankTransferClient).transfer(any());
+
+        CashOutResult result = cashOutFacade.requestCashOut(MEMBER_ID, "key-1", new BigDecimal("3000"));
+
+        assertThat(result.status()).isEqualTo(CashOutStatus.REVIEW_REQUIRED);
+        assertThat(balance()).isEqualByComparingTo("7000");
+        CashOut cashOut = cashOutRepository.findById(result.cashOutId()).orElseThrow();
+        assertThat(cashOut.getLastError()).isEqualTo("POST 409 IDEMPOTENCY_KEY_REUSED");
+        assertThat(walletTransactionRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("신청 스레드와 복구 스케줄러가 같은 건에 완료, 실패를 동시에 반영해도 전이는 한 번, 복원은 많아야 한 번")
+    void concurrentResultsApplyOnce() throws Exception {
+        saveWallet("10000");
+        willReturn(new BankTransferOutcome.Unknown("POST 503 SERVICE_UNAVAILABLE"))
+                .given(bankTransferClient).transfer(any());
+        Long cashOutId = cashOutFacade.requestCashOut(MEMBER_ID, "key-1", new BigDecimal("3000")).cashOutId();
+
+        List<Boolean> applied = runConcurrently(8, i -> () -> i % 4 == 0
+                ? cashOutService.complete(cashOutId)
+                : cashOutService.fail(cashOutId, "INVALID_ACCOUNT"));
+
+        assertThat(applied).filteredOn(Boolean::booleanValue).hasSize(1);
+        CashOutStatus status = cashOutRepository.findById(cashOutId).orElseThrow().getStatus();
+        int restoreRows = jdbcTemplate.queryForObject(
+                "select count(*) from wallet_transaction where ref_type = 'CASH_OUT_RESTORE'", Integer.class);
+        if (status == CashOutStatus.FAILED) {
+            assertThat(restoreRows).isEqualTo(1);
+            assertThat(balance()).isEqualByComparingTo("10000");
+        } else {
+            assertThat(status).isEqualTo(CashOutStatus.COMPLETED);
+            assertThat(restoreRows).isZero();
+            assertThat(balance()).isEqualByComparingTo("7000");
+        }
+    }
+
+    @Test
+    @DisplayName("확정 실패를 여러 스레드가 동시에 반영해도 FAILED 전이와 복원은 한 번")
+    void concurrentFailuresRestoreOnce() throws Exception {
+        saveWallet("10000");
+        willReturn(new BankTransferOutcome.Unknown("POST 503 SERVICE_UNAVAILABLE"))
+                .given(bankTransferClient).transfer(any());
+        Long cashOutId = cashOutFacade.requestCashOut(MEMBER_ID, "key-1", new BigDecimal("3000")).cashOutId();
+
+        List<Boolean> applied = runConcurrently(8, i -> () -> cashOutService.fail(cashOutId, "INVALID_ACCOUNT"));
+
+        assertThat(applied).filteredOn(Boolean::booleanValue).hasSize(1);
+        assertThat(balance()).isEqualByComparingTo("10000");
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from wallet_transaction where ref_type = 'CASH_OUT_RESTORE'", Integer.class))
+                .isEqualTo(1);
     }
 
     // ===== 멱등 =====
@@ -387,8 +500,8 @@ class CashOutIntegrationTest {
                 .isEqualTo(errorCode);
     }
 
-    private static BankTransferResult success(BankTransferRequest request) {
-        return new BankTransferResult(request.idempotencyKey(), "TEST-" + request.idempotencyKey());
+    private static BankTransferOutcome success(BankTransferRequest request) {
+        return new BankTransferOutcome.Completed("TEST-" + request.idempotencyKey());
     }
 
     private static <T> List<T> runConcurrently(int threads, java.util.function.IntFunction<Callable<T>> task)
