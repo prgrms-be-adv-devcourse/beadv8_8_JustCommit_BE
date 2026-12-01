@@ -1,0 +1,11 @@
+# 외부 생존 확인 (#669). 데이터 서버 blackbox-exporter가 인터넷 쪽 공개 주소(https://replant.kro.kr)를 직접 열어 본다.
+# 대상 주소 · 주기는 prometheus.yml 「blackbox」, 알림은 rules.yml 「외부 접속 실패」
+modules:
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_not_ssl: true # HTTPS가 풀리면(인증서 · Nginx 설정) 실패로 본다
+      follow_redirects: false

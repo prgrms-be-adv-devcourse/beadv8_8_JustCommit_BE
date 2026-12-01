@@ -23,6 +23,7 @@
 | 서버 (앱 · 데이터) | node-exporter (CPU · 메모리 · 디스크 · CPU steal). 앱 서버는 Alloy 내장 `prometheus.exporter.unix`로 같은 지표 |
 | PostgreSQL | postgres-exporter |
 | Kafka | kafka-exporter (토픽별 offset → DLT 유입 알림) |
+| 공개 주소 (밖에서) | 데이터 서버 blackbox-exporter가 30초마다 `https://replant.kro.kr/`(프론트) · `https://replant.kro.kr/api/v1/products?size=1`(Nginx → Gateway → product → DB)을 인터넷 쪽에서 열어 200 · HTTPS인지 확인 (`probe_success`, `deploy/observability/blackbox.yml`, #669) |
 | 컨테이너 · 파드 메모리 (앱 서버) | Alloy 내장 cAdvisor (사용량 · 한도) |
 | Redis | ⬜ 미정 |
 
@@ -71,6 +72,7 @@ sum by (outcome) (increase(replant_member_withdrawal_parallel_check_seconds_coun
 | 알림 | 기준 | 지속 |
 |---|---|---|
 | 서비스 다운 | `/actuator/prometheus` 응답 없음 (`up == 0`), 수집 데이터가 아예 없어도 (Alloy 멈춤) | 1분 |
+| 외부 접속 실패 | 공개 주소 확인 실패 (`min by (instance) (probe_success{job="blackbox"}) < 1`), 데이터가 아예 없어도 (blackbox-exporter 멈춤). 앱 서버 Nginx · 인증서 · DNS만 죽어 「서비스 다운」이 울리지 않는 경우를 잡음 | 2분 |
 | 5xx 급증 | 5xx 비율 5% 이상 (5분 동안 요청이 30건 넘을 때만, 요청이 적을 때 1건 실패로 울리지 않게) | 5분 |
 | Outbox 대기 | 가장 오래된 PENDING이 1분 초과 · `FAILED` 발생 (`max by (service) (outbox_pending_oldest_age_seconds) > 60`, `max by (service) (outbox_failed) > 0`) | 즉시 |
 | DLT 유입 | `*.DLT` 토픽에 1건이라도 (kafka-exporter offset 증가) | 즉시 |
@@ -90,6 +92,10 @@ sum by (outcome) (increase(replant_member_withdrawal_parallel_check_seconds_coun
 | 은행 인증 실패 | 5분 동안 모의 은행 401 응답 1번 이상 (`sum(increase(payment_bank_unauthorized_total[5m])) > 0`). payment `BANK_API_KEY`와 은행 키가 다름. 인출은 `PENDING`으로 남아 5분마다 다시 조회하고, 키를 고치면 저절로 이어짐 → [처리 순서](cash-out-review-runbook.md#은행-인증-실패-401) | 즉시 |
 | 카카오 연결 해제 웹훅 저장 실패 | 5분 동안 수신 기록 저장 실패 1건 이상 (`sum by (service) (increase(replant_kakao_unlink_receive_failures_total[5m])) > 0`). 200으로 응답해 5xx 알림에 안 잡히고 카카오가 다시 보내지 않음 → [대응](../flows/signup-and-replica.md#운영-알림과-대응) | 즉시 |
 | 카카오 연결 해제 웹훅 처리 멈춤 | 재시도를 다 쓴 `FAILED` 기록 1건 이상 (`max by (service) (replant_kakao_unlink_failed) > 0`). member가 수집 때마다 DB에서 세고, 여러 인스턴스가 같은 DB를 보므로 `max`. DB를 못 읽으면 NaN(배송 지연 지표와 같은 방식, `noDataState: OK`). NaN은 데이터 없음으로 보지 않을 수 있어 이미 울린 알림이 해소로 바뀔 수 있음(한계) → [대응](../flows/signup-and-replica.md#운영-알림과-대응) | 상태 기준 1번, 반복 1시간 |
+
+알림은 시간과 관계없이 항상 보냅니다. 두 서버가 24시간 켜져 있기 때문입니다([AWS](aws.md)).
+
+데이터 서버가 통째로 죽으면 Grafana도 같이 멈춰 위 알림이 하나도 오지 않습니다. 그래서 AWS 밖의 무료 외부 모니터(UptimeRobot, 운영진 계정)가 5분마다 `https://replant.kro.kr/grafana/api/health`(Nginx → 데이터 서버 Grafana)와 `https://replant.kro.kr/`을 열어 보고, 실패하면 같은 Slack 채널로 알립니다. 설정은 레포 밖(UptimeRobot 화면)에 있습니다.
 
 규칙 · 보내는 곳 · 반복 간격은 파일로 등록합니다: `deploy/observability/grafana/provisioning/alerting/` (`rules.yml` · `contact-points.yml` · `policies.yml`). 같은 알림 · 같은 서비스는 한 메시지로 묶고, 해소되지 않으면 1시간마다 다시 보냅니다.
 
