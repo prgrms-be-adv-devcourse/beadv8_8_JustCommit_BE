@@ -2,7 +2,7 @@
 
 > 언제 읽나: 외부 호출이나 서비스 간 호출의 실패 처리를 정할 때
 
-> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro 14, 노션 기획안 「장애 처리」
+> 상태: ✅ 확정 · 마지막 수정 2026-12-01 · 관련: Miro 14, 노션 기획안 「장애 처리」
 
 ## 공통값
 
@@ -49,7 +49,7 @@
 | payment → 토스페이먼츠 | 3초 / 60초 | 없음 | 결과 불명 → `PENDING` 유지, 결제 조회로 `APPROVED`, `FAILED`, `REVIEW_REQUIRED` 중 하나로 확정 → [스케줄러 표](../reference/schedulers.md) |
 | market → 모의 택배사 | 3초 / 5초 | 10초 큐 + 건별 백오프 10초 → 30초 → 1분 고정, **포기 없음** | 배송 `READY` · `CANCEL_PENDING` 유지. 서킷 없음 |
 | market → 모의 택배사 (배송 조회) | 1초 / 2초 | 없음 | 남은 거리 · 지점 · 세부 단계만 null, 응답은 200 (DB 트랜잭션 밖에서 호출). 서킷 없음 |
-| payment → 모의 은행 | 3초 / 5초 | 없음 | 인출 건 `PENDING` 유지 (잔액은 차감된 채로). 서킷 없음 |
+| payment → 모의 은행 | 3초 / 5초 | 없음 (신청 요청 안에서는 한 번, 다시 보내기는 복구 스케줄러만) | 200 `COMPLETED` → `COMPLETED`. 422 확정 실패 → `FAILED` + 잔액 복원. 400 `INVALID_IDEMPOTENCY_KEY`, `BAD_REQUEST_DATA`, 409 `IDEMPOTENCY_KEY_REUSED`, 200이나 422인데 `idempotencyKey`, `amount`가 요청과 다름 → `REVIEW_REQUIRED`(잔액 복원 안 함). 401 `UNAUTHORIZED` → `PENDING` 유지, 복구 횟수에 넣지 않고 5분 뒤 다시 조회(ERROR 로그, 지표). 5xx, 타임아웃, 연결 실패, 200이나 422인데 필수값 누락이나 알 수 없는 failureCode, 그 밖의 응답 → 결과 불명, `PENDING` 유지(잔액은 차감된 채로). 복구 스케줄러가 같은 키(인출 건 ID)로 조회: 200 확정이면 반영, 200인데 누락이나 불일치면 `REVIEW_REQUIRED`, 404면 신청 시점 스냅샷으로 다시 지급(은행은 같은 키, 같은 본문이면 한 번만 처리), 결과 불명이면 1분, 5분, 15분, 30분 간격으로 다시, 5번째 확보에서도 확정하지 못하면 `REVIEW_REQUIRED` → [스케줄러 표](../reference/schedulers.md). 서킷 없음 |
 | member → Gmail SMTP | 연결 · 응답 · 쓰기 각 5초 | 없음 (사용자가 재발송) | 메일 전용 실행기에서 비동기 발송(응답은 SMTP를 기다리지 않음). SMTP 실패는 메일 스레드가 그 요청의 예약을 정리하고, 정리가 끝나면 다시 요청 가능. 메일 작업 제출 거절 시에만 가입 · 계좌 변경 `EMAIL_SEND_FAILED` → [메일 발송](../reference/external-apis.md#메일-발송) |
 
 ## 서킷 브레이커

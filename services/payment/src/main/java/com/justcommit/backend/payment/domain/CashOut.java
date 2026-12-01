@@ -10,7 +10,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 // 인출 건. 신청 시점 계좌를 스냅샷으로 남긴다 (계좌번호는 암호문과 뒤 4자리만)
-// 상태 변경(PENDING → COMPLETED)은 저장소의 조건부 update로만 한다
+// 상태 변경(PENDING → COMPLETED, FAILED, REVIEW_REQUIRED)은 저장소의 조건부 update로만 한다
 @Entity
 @Getter
 @Table(
@@ -56,7 +56,8 @@ public class CashOut extends BaseTimeEntity {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
-    // 지급 재시도용 칸. 이번 버전에서는 쓰지 않는다
+    // 결과 불명 복구 칸. attempt_count: 복구 스케줄러가 확보한 횟수, next_attempt_at: 다음 확보 가능 시각(PENDING이 아니면 null),
+    // last_error: FAILED면 failureCode, REVIEW_REQUIRED면 사유(응답 코드, 계좌 정보 없음)
     @Column(name = "attempt_count", nullable = false)
     private int attemptCount;
 
@@ -67,7 +68,8 @@ public class CashOut extends BaseTimeEntity {
     private String lastError;
 
     private CashOut(Long walletId, BigDecimal amount, String idempotencyKey, String bankCode,
-                    String accountNoEnc, String accountLast4, String accountHolder, LocalDateTime requestedAt) {
+                    String accountNoEnc, String accountLast4, String accountHolder, LocalDateTime requestedAt,
+                    LocalDateTime nextAttemptAt) {
         this.walletId = walletId;
         this.amount = amount;
         this.status = CashOutStatus.PENDING;
@@ -77,14 +79,16 @@ public class CashOut extends BaseTimeEntity {
         this.accountLast4 = accountLast4;
         this.accountHolder = accountHolder;
         this.requestedAt = requestedAt;
+        this.nextAttemptAt = nextAttemptAt;
     }
 
     // 잔액을 차감한 같은 트랜잭션에서 PENDING으로 만든다
+    // nextAttemptAt: 신청 스레드가 은행 응답을 기다리는 동안 복구 스케줄러가 집지 않게 신청 시각 + 유예
     public static CashOut pending(Long walletId, BigDecimal amount, String idempotencyKey, String bankCode,
                                   String accountNoEnc, String accountLast4, String accountHolder,
-                                  LocalDateTime requestedAt) {
+                                  LocalDateTime requestedAt, LocalDateTime nextAttemptAt) {
         return new CashOut(walletId, amount, idempotencyKey, bankCode, accountNoEnc, accountLast4, accountHolder,
-                requestedAt);
+                requestedAt, nextAttemptAt);
     }
 
     // 같은 키 재요청이 처음 요청과 같은지 (금액만 비교)

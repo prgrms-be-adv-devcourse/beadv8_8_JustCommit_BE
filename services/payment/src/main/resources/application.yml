@@ -23,6 +23,12 @@ spring:
       value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
         spring.deserializer.value.delegate.class: com.justcommit.backend.common.messaging.consumer.EventEnvelopeDeserializer
+  # @Scheduled 스레드 수 (기본 1). 은행 장애로 인출 지급 복구가 길어져도(조회 건당 최대 5초 × 100건)
+  # 충전 복구가 제 주기에 돌게 한다. 두 작업 모두 SKIP LOCKED와 임대로 막고 있어 동시에 돌아도 안전하다
+  task:
+    scheduling:
+      pool:
+        size: 2
   http:
     serviceclient:
       # 계좌 조회 (인출 신청 때). 타임아웃은 common-web 내부 호출 기본값(연결 1초, 응답 3초)
@@ -71,7 +77,20 @@ custom:
       auth-error-delay: 15m
       # 한 건을 확보한 뒤 다른 인스턴스가 다시 잡지 않게 미루는 시간 (토스 응답 타임아웃 60초보다 길게)
       lease: 2m
-  # 인출 지급 은행. fake(기본): 메모리에서 항상 성공 / http: 모의 은행 서버
+    # 결과 불명 인출(PENDING) 복구 스케줄러 (#390). 값의 원본은 docs/reference/schedulers.md
+    cash-out-recovery:
+      interval: 1m
+      batch-size: 100
+      # 인출 건 생성 뒤 첫 확보까지 (은행 연결 3초 + 응답 5초보다 충분히 길게)
+      first-delay: 30s
+      # 결과 불명 뒤 다음 확보까지 (n번째 확보 뒤 n번째 값). 5번째 확보가 마지막 조회
+      retry-delays: 1m, 5m, 15m, 30m
+      max-attempts: 5
+      # 은행 401일 때 다음 확보까지 (횟수에 넣지 않음)
+      auth-error-delay: 5m
+      # 한 건 처리의 최대 시간(조회 8초 + 재지급 8초 + DB 반영)보다 길게
+      lease: 1m
+  # 인출 지급 은행. fake(기본): 메모리에 기록, 계좌번호 끝 0000, 8888만 확정 실패 / http: 모의 은행 서버
   # http면 base-url, api-key가 비어 있을 때 앱이 시작하지 않는다
   bank:
     mode: ${BANK_MODE:fake}

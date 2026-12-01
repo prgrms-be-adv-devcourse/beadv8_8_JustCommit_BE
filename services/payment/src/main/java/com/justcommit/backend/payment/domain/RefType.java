@@ -7,7 +7,8 @@ public enum RefType {
     PAYMENT,
     SETTLEMENT,
     CASH_OUT,
-    CASH_OUT_CANCEL,
+    // 확정 실패한 인출의 잔액 복원 (ref_id = 인출 건 ID)
+    CASH_OUT_RESTORE,
 
     SETTLEMENT_FEE,
     SHIPPING_FEE,

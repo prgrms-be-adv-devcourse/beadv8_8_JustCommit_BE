@@ -312,4 +312,23 @@ public class WalletTransaction extends BaseTimeEntity {
                 memberWallet.getReceivable()
         );
     }
+
+    // 인출 확정 실패: 회원 지갑에 돌려준 금액 (ref_id = 인출 건 ID)
+    public static WalletTransaction cashOutRestore(
+            Wallet memberWallet,
+            Long cashOutId,
+            BigDecimal amount,
+            LocalDateTime occurredAt
+    ) {
+        return new WalletTransaction(
+                memberWallet,
+                RefType.CASH_OUT_RESTORE,
+                cashOutId,
+                occurredAt,
+                TransactionStatus.IN,
+                amount,
+                memberWallet.getBalance(),
+                memberWallet.getReceivable()
+        );
+    }
 }
