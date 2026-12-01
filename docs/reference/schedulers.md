@@ -1,7 +1,7 @@
 # 스케줄러
 
 > 언제 읽나: 스케줄러(`@Scheduled`) 작업의 주기 · 역할, 재시도 간격, 중복 실행 방지(SKIP LOCKED · ShedLock)를 찾을 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro F-7, 노션 「정책 정리」 1.4 · 11.5
+> 상태: ✅ 확정 · 마지막 수정 2026-12-01 · 관련: Miro F-7, 노션 「정책 정리」 1.4 · 11.5
 
 ## 작업 표
 
@@ -18,6 +18,7 @@
 | Saga 복구 | market | 1분 | 확인 후 포기 | SKIP LOCKED | 결과 불명 결제(orderId) · 취소 · 환불(orderItemId · sellerOrderId)을 같은 멱등 키로 다시 요청, 5회 안 되면 `REVIEW_REQUIRED`. 결제는 `attempted_at`에서 10초 지난 `PAYMENT_PROCESSING` 주문을 한 번에 최대 50건, 주문마다 선점(`attempt_no`, `attempt_count` +1 커밋) 후 트랜잭션 밖에서 재호출하고, 자기 `attempt_no`일 때만 결과 반영. 이어서 처리 전 택배 취소 결과(`SHIPMENT_CANCEL_RESULT`)를 최대 50건 SKIP LOCKED로 집어 취소됨이면 환불, 취소 불가면 주문상품을 되돌리고 `processed_at` 기록. 이어서 `attempted_at`에서 10초 지난 `CANCEL_PROCESSING` 주문상품을 최대 50건, 주문상품마다 선점(`attempt_count` +1 커밋) 후 트랜잭션 밖에서 환불 재요청. 결과 반영은 「취소 중」일 때만. 다음 「반품 도착 처리」는 반품 신청이 `APPROVED`이고 주문상품이 `RETURN_IN_TRANSIT`인 건을 최대 100건 잠그지 않고 읽어 반품 배송 상태를 한 번에 조회하고, `DELIVERED`인 건만 건마다 주문 → 판매자 주문을 잠근 짧은 트랜잭션에서 `RETURN_PROCESSING`으로 바꿈(payment 안 부름). 마지막 「반품 환불」은 `RETURN_PROCESSING`이고 `attempted_at`이 빈 주문상품을 최대 50건 조건부 UPDATE로 선점해 첫 환불을, `attempted_at`에서 10초 지난 건을 최대 50건 SKIP LOCKED 선점(`attempt_count` +1)해 재요청. 둘 다 트랜잭션 밖에서 부르고, 결과 반영은 「반품 환불 중」일 때만 (같은 실행 안에서 도착 처리된 건이 바로 첫 환불까지 감). 단계마다 실패해도 다음 단계는 돎. 실행이 끝나면 `REVIEW_REQUIRED` 주문 수 지표를 갱신 → [주문 · 결제](../flows/order-payment.md#멈춘-주문-복구) |
 | 요금표 버전 대사 | market | 매일 09:30 (EC2가 켜진 시간, `Asia/Seoul`) | – | ShedLock | 택배사(404-express) `GET /api/v1/shippingFees`의 버전과 지금 요금표(가장 높은 버전)를 비교해 다르면 저장(택배사 버전이 더 낮으면 무시). 택배사 호출 실패 · 404는 로그만 남기고 다음 날 다시. 잠금 이름 `shippingFeeReconcile`, 최소 1분 · 최대 5분 잠금(`SHEDLOCK`, DB 시각) |
 | 토스 결과 불명 조회 | payment | 5분 | 확인 후 포기 (조회 실패 3회 또는 충전 생성 60분 뒤 미확정 → `REVIEW_REQUIRED`) | SKIP LOCKED | PENDING 충전을 토스 orderId로 조회해 결과 확정. 실행당 최대 100건 처리, 결과에 따라 적립·실패·재조회·관리자 확인으로 분기. 승인 재호출 없음 → 충전 복구 상세 |
+| 인출 지급 복구 | payment | 1분 | 확인 후 포기 (확보 5회 뒤 미확정 → `REVIEW_REQUIRED`, 시간 제한 없음) | SKIP LOCKED | `next_attempt_at`이 지난 `PENDING` 인출을 한 번에 최대 100건, 한 건씩 확보(`attempt_count` +1, 1분 임대 커밋)하고 트랜잭션 밖에서 은행에 같은 키(인출 건 ID)로 조회. `COMPLETED`, `FAILED`면 반영(`FAILED`는 잔액 복원), 404면 처리권(횟수와 임대 값)을 다시 확인한 뒤 신청 시점 스냅샷으로 재지급, 결과 불명이면 n번째 확보 뒤 1분, 5분, 15분, 30분 뒤로 미룸. 401이면 확보 때 올린 횟수를 되돌리고 5분 뒤로 미룸(횟수에 넣지 않음, ERROR 로그와 지표). 보류와 `REVIEW_REQUIRED`는 확보할 때의 횟수와 임대 값이 그대로일 때만 반영(이전 작업자의 늦은 반영 방지). 5번째 확보는 마지막 조회로 `COMPLETED`, `FAILED`만 확정하고 결과 불명이나 404면 재지급하지 않고 `REVIEW_REQUIRED`. 신청한 인출 건은 30초 뒤부터 대상(신청 요청이 은행 응답을 기다리는 동안 집지 않게). 실행이 끝나면 인출 지표를 갱신. 설정 `custom.payment.cash-out-recovery.*`(`interval` 1m, `batch-size` 100, `first-delay` 30s, `retry-delays` 1m, 5m, 15m, 30m, `max-attempts` 5, `auth-error-delay` 5m, `lease` 1m) → [확인 필요 인출 처리](../infra/cash-out-review-runbook.md) |
 | 검수 엔진 오류 재처리 | product | 5분 | 확인 후 포기 (3회 → 관리자 확인) | SKIP LOCKED | `IMAGE_REVIEW`가 `ENGINE_ERROR`인 건과 30분이 지나도 `REQUESTED`인 건(멈춘 검수 요청)을 같은 검수 버전으로 다시 검수, 3회 모두 실패하면 관리자 확인(`ENGINE_ERROR`) → [사진 검수](../flows/image-review.md#엔진-오류-재처리) |
 | 관리자 확인 지연 | product | 10분 | – | SKIP LOCKED | 관리자 확인으로 간 지 24시간 지난 건을 `REVIEW_EXPIRED`로 자동 반려(한 번에 최대 50건, 그사이 수정 · 삭제된 상품은 건너뜀). 엔진 오류 재처리 시간은 세지 않음 |
 | 관리자 확인 지연 알림 | product | 한국 시간 09~21시 매 정각 (`custom.review.delay-alert.cron`, 기본 `0 0 9-21 * * *`, `Asia/Seoul`) | – | SKIP LOCKED | 관리자 확인으로 간 지 12시간은 지났고 24시간은 아직 안 지났으며 아직 알리지 않은(`delay_notified_at` 없음) 건을 묶어 `ImageReviewDelayed` 1개를 Outbox로 발행하고 같은 트랜잭션에서 알림 시각을 채움 (0건이면 보내지 않음, 같은 건은 한 번만). 24시간이 지나 자동 반려를 기다리는 건은 빼서 반려 스케줄러와 실행 순서에 기대지 않음. 밤에는 관리자 알림을 보내지 않고 밤사이 늦어진 건은 09시에 묶어 보냄 (알림 구간 12~24시간과 밤 공백 21~09시가 모두 12시간이라 빠지는 건 없음, 자동 반려는 밤에도 10분마다). 켜고 끄기는 「관리자 확인 지연」과 같은 `custom.review.deadline.enabled` (#509) |
@@ -44,6 +45,6 @@
 | 스케줄러 스레드 | market은 `@Scheduled` 스레드 4개(`spring.task.scheduling.pool.size`, 기본 1). 외부를 부르는 작업(수락 자동 거절, Saga 복구, 택배 예약 큐, 택배 취소 큐)이 길어져도 다른 작업이 제 주기에 돎. settlement는 3개: Kafka 장애로 Outbox 재전송(건당 최대 5초 × 100건)이 길어져도 정산 지급 큐가 밀리지 않음. 같은 작업은 앞 실행이 끝나야 다음 실행을 잡고(`fixedDelay`), 서로 다른 작업이 한 파드에서 동시에 도는 것은 파드 2개와 같아 위 SKIP LOCKED나 임대로 막음 |
 | 끝까지 | 멱등이라 계속 보내도 안전 → 포기하지 않음 (택배 예약 · 취소, 정산 지급). 단 택배 예약은 택배사가 다시 보내도 같은 결과로 거절하면(400 · 409) 멈추고 확인 필요로 둠. 알림은 건마다가 아니라 "오래 남은 건이 있다"는 상태 기준으로 한 번 (예: 10분 넘게 `READY`). 상품 판매 완료 · 예약 해제는 이벤트라 스케줄러 없이 Outbox 재전송 · 소비 재시도 · DLT를 따름 |
 | 보관 기한까지 재시도 | 토큰 폐기 기록을 보관 기한까지 재시도하고, 기한이 지나면 `EXPIRED`로 처리함 |
-| 확인 후 포기 | 정한 횟수 뒤 `REVIEW_REQUIRED` (Saga 복구 5회, 토스 조회 실패 3회) · Outbox는 5회 뒤 `FAILED` + 팀 알림 · 검수 엔진 오류는 3회 뒤 관리자 확인 |
+| 확인 후 포기 | 정한 횟수 뒤 `REVIEW_REQUIRED` (Saga 복구 5회, 토스 조회 실패 3회, 인출 지급 복구 확보 5회) · Outbox는 5회 뒤 `FAILED` + 팀 알림 · 검수 엔진 오류는 3회 뒤 관리자 확인 |
 | – | 매 주기 그때 대상인 행만 처리하고, 재시도 개념이 없음 |
 | ai-service | 파드가 늘었다 줄어 스케줄러를 두지 않음 |
