@@ -7,6 +7,7 @@
 #             ① 레포 최신 deploy/scripts/make-env.sh --no-create 로 ~/secrets/*.env · K3s Secret을 맞추고 (#665)
 #             ② compose 서비스는 pull · up, K3s 서비스는 set image · rollout
 #             ③ 이미지는 그대로인데 환경변수만 바뀐 서비스는 compose force-recreate · K3s rollout restart
+#             ④ 배포에 성공하면 deploy/scripts/cleanup-images.sh --apply 로 옛 서비스 이미지를 지운다 (#674)
 #             레포 변수 CD_DEPLOY가 'true'일 때만 실행 (러너 설치 전에는 이미지만 만든다)
 name: CD
 
@@ -363,6 +364,11 @@ jobs:
             echo "::error::배포 실패:$failed"
             exit 1
           fi
+
+      # 배포마다 서비스 이미지가 쌓여 디스크가 80%를 넘었다 (#674). 배포에 성공했을 때만,
+      # 서비스마다 지금 쓰는 태그 + 직전 1개를 남기고 옛 태그를 지운다. 볼륨 · 다른 이미지는 건드리지 않음
+      - name: 옛 이미지 정리 (cleanup-images.sh --apply)
+        run: bash deploy/scripts/cleanup-images.sh --apply
 
       - name: GHCR 로그아웃
         if: always()
