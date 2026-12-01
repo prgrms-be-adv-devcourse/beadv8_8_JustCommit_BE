@@ -1,0 +1,1 @@
+- 2026-12-02 · infra/observability.md · 외부 무료 모니터(UptimeRobot) 알림을 Slack 대신 인프라 담당 이메일 · 앱 푸시로 (무료 플랜에 Slack 연동 없음) (#669)
