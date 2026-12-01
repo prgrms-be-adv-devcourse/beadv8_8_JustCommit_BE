@@ -17,7 +17,7 @@ management:
       percentiles-histogram:
         "[http.server.requests]": true
 
-  # 분산 추적 (ADR 0027): 모든 요청을 추적하고(트래픽이 적어 100%), 운영에서만 OTLP로 Alloy에 보낸다.
+  # 분산 추적 (ADR 0027 · 0036): 서비스는 모든 요청을 추적해 운영에서만 OTLP로 Alloy에 보내고, 남길지는 Alloy 꼬리 샘플링이 정한다.
   # 로컬은 받을 Alloy가 없어 기본으로 보내지 않음(traceId는 로그에 그대로 찍힘)
   tracing:
     sampling:
