@@ -24,6 +24,10 @@ public class WithdrawalCheckService {
     static final Set<ChargeStatus> IN_PROGRESS_CHARGE_STATUSES =
             Set.of(ChargeStatus.PENDING, ChargeStatus.REVIEW_REQUIRED);
 
+    // 결과가 아직 확정되지 않았거나 사람이 확인해야 하는 인출
+    static final Set<CashOutStatus> UNSETTLED_CASH_OUT_STATUSES =
+            Set.of(CashOutStatus.PENDING, CashOutStatus.REVIEW_REQUIRED);
+
     private final WalletRepository walletRepository;
     private final ChargeRepository chargeRepository;
     private final CashOutRepository cashOutRepository;
@@ -36,10 +40,10 @@ public class WithdrawalCheckService {
             return WithdrawalCheckResponse.noWallet();
         }
         Wallet wallet = found.get();
-        // 은행 지급에 실패한 인출도 PENDING으로 남아 운영자가 처리하기 전까지 탈퇴를 막는다 (의도한 동작)
+        // 결과 불명(PENDING)과 확인 필요(REVIEW_REQUIRED) 인출은 운영자가 처리하기 전까지 탈퇴를 막는다
         boolean hasPendingTransactions =
                 chargeRepository.existsByWallet_IdAndStatusIn(wallet.getId(), IN_PROGRESS_CHARGE_STATUSES)
-                        || cashOutRepository.existsByWalletIdAndStatus(wallet.getId(), CashOutStatus.PENDING);
+                        || cashOutRepository.existsByWalletIdAndStatusIn(wallet.getId(), UNSETTLED_CASH_OUT_STATUSES);
         return WithdrawalCheckResponse.of(wallet.getBalance(), hasPendingTransactions, wallet.getReceivable());
     }
 }

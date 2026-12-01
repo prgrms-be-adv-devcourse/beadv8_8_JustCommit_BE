@@ -118,7 +118,7 @@ class WithdrawalCheckIntegrationTest {
     }
 
     @Test
-    @DisplayName("PENDING 인출이 있으면 TRANSACTION_IN_PROGRESS (은행 지급 실패로 남은 건 포함)")
+    @DisplayName("PENDING 인출(결과 불명 포함)이 있으면 TRANSACTION_IN_PROGRESS")
     void pendingCashOut() {
         Wallet wallet = saveWallet(MEMBER_ID, "0", "0");
         saveCashOut(wallet, CashOutStatus.PENDING);
@@ -127,10 +127,20 @@ class WithdrawalCheckIntegrationTest {
     }
 
     @Test
-    @DisplayName("COMPLETED 인출만 있으면 차단하지 않는다")
+    @DisplayName("REVIEW_REQUIRED 인출이 있으면 TRANSACTION_IN_PROGRESS")
+    void reviewRequiredCashOut() {
+        Wallet wallet = saveWallet(MEMBER_ID, "0", "0");
+        saveCashOut(wallet, CashOutStatus.REVIEW_REQUIRED);
+
+        assertInProgressOnly(withdrawalCheckService.check(MEMBER_ID));
+    }
+
+    @Test
+    @DisplayName("COMPLETED, FAILED 인출만 있으면 차단하지 않는다")
     void completedCashOutDoesNotBlock() {
         Wallet wallet = saveWallet(MEMBER_ID, "0", "0");
         saveCashOut(wallet, CashOutStatus.COMPLETED);
+        saveCashOut(wallet, CashOutStatus.FAILED);
 
         assertNotBlocked(withdrawalCheckService.check(MEMBER_ID));
     }
@@ -221,10 +231,10 @@ class WithdrawalCheckIntegrationTest {
 
     private void saveCashOut(Wallet wallet, CashOutStatus status) {
         CashOut cashOut = cashOutRepository.saveAndFlush(CashOut.pending(wallet.getId(), new BigDecimal("5000"),
-                "wd-key-" + (++cashOutSeq), "004", "enc", "4444", "홍길동", LocalDateTime.now()));
-        if (status == CashOutStatus.COMPLETED) {
-            jdbcTemplate.update("update cash_out set status = 'COMPLETED', completed_at = localtimestamp where id = ?",
-                    cashOut.getId());
+                "wd-key-" + (++cashOutSeq), "004", "enc", "4444", "홍길동", LocalDateTime.now(), LocalDateTime.now()));
+        if (status != CashOutStatus.PENDING) {
+            jdbcTemplate.update("update cash_out set status = ?, next_attempt_at = null where id = ?",
+                    status.name(), cashOut.getId());
         }
     }
 }

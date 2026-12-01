@@ -26,20 +26,24 @@ import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static com.justcommit.backend.payment.infrastructure.bank.BankResponses.envelope;
+import static com.justcommit.backend.payment.infrastructure.bank.BankResponses.record;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-// 은행 지급을 실제 그룹 설정(bank)으로 보내고, 은행 자리의 WireMock이 받은 요청과 응답별 결과를 확인한다
+// 은행 지급, 조회를 실제 그룹 설정(bank)으로 보내고, 은행 자리의 WireMock이 받은 요청과 응답별 결과 구분을 확인한다
 // 내부 API 그룹(internal-member)도 켜 두고, 은행 요청에 내부 키가 붙지 않는지 본다
 @ExtendWith(OutputCaptureExtension.class)
 class RestBankTransferClientTest {
 
     private static final String TRANSFERS = "/api/v1/transfers";
+    private static final String TRANSFER_15 = "/api/v1/transfers/15";
     private static final String BANK_KEY = "test-bank-key";
     private static final String INTERNAL_KEY = "test-internal-key";
     private static final String ACCOUNT_NO = "11122233334444";
@@ -53,14 +57,12 @@ class RestBankTransferClientTest {
             .build();
 
     @Test
-    @DisplayName("200이면 transferId를 돌려주고, X-Api-Key와 Idempotency-Key, 본문 4칸을 보내며 내부 키는 보내지 않는다")
+    @DisplayName("POST 200 + 검증 통과면 Completed. X-Api-Key와 Idempotency-Key, 본문 4칸을 보내며 내부 키는 보내지 않는다")
     void transfers() {
-        bank.stubFor(post(TRANSFERS).willReturn(okJson("""
-                {"status":200,"message":"지급이 완료되었습니다.",
-                 "data":{"transferId":"tr-1","idempotencyKey":"15","status":"COMPLETED","amount":35000}}
-                """)));
+        bank.stubFor(post(TRANSFERS).willReturn(okJson(envelope(200, null,
+                record("tr-1", "15", "COMPLETED", null, 35000L)))));
 
-        run(client -> assertThat(client.transfer(REQUEST)).isEqualTo(new BankTransferResult("15", "tr-1")));
+        run(client -> assertThat(client.transfer(REQUEST)).isEqualTo(new BankTransferOutcome.Completed("tr-1")));
 
         bank.verify(1, postRequestedFor(urlPathEqualTo(TRANSFERS))
                 .withHeader("X-Api-Key", equalTo(BANK_KEY))
@@ -71,86 +73,213 @@ class RestBankTransferClientTest {
                         """)));
     }
 
+    @ParameterizedTest(name = "422 {0}")
+    @CsvSource({"INVALID_ACCOUNT", "ACCOUNT_HOLDER_MISMATCH"})
+    @DisplayName("POST 422 + 검증 통과면 Failed(failureCode)")
+    void failsDefinitely(String failureCode) {
+        stubPost(422, failureCode, record("tr-1", "15", "FAILED", failureCode, 35000L));
+
+        run(client -> assertThat(client.transfer(REQUEST))
+                .isEqualTo(new BankTransferOutcome.Failed("tr-1", failureCode)));
+    }
+
     @ParameterizedTest(name = "{0} {1}")
     @CsvSource({
-            "422, INVALID_ACCOUNT, INVALID_ACCOUNT",
-            "422, ACCOUNT_HOLDER_MISMATCH, ACCOUNT_HOLDER_MISMATCH",
-            "409, IDEMPOTENCY_KEY_CONFLICT, ",
-            "401, UNAUTHORIZED, ",
-            "400, BAD_REQUEST_DATA, ",
-            "500, INTERNAL_ERROR, ",
-            "503, SERVICE_UNAVAILABLE, "
+            "400, INVALID_IDEMPOTENCY_KEY",
+            "400, BAD_REQUEST_DATA",
+            "409, IDEMPOTENCY_KEY_REUSED"
     })
-    @DisplayName("200이 아니면 예외를 던지고, 422면 failureCode를 메시지와 로그에 남긴다. 계좌번호 원문은 남기지 않는다")
-    void failsOnErrorResponse(int status, String code, String failureCode, CapturedOutput output) {
-        String data = failureCode == null ? "" : """
-                ,"data":{"transferId":"tr-1","status":"FAILED","failureCode":"%s","accountLast4":"4444"}""".formatted(failureCode);
-        bank.stubFor(post(TRANSFERS).willReturn(aResponse().withStatus(status)
-                .withHeader("Content-Type", "application/json")
-                .withBody("""
-                        {"status":%d,"code":"%s","message":"실패"%s}""".formatted(status, code, data))));
+    @DisplayName("POST 400, 409는 ReviewRequired. 계좌번호 원문은 남기지 않는다")
+    void reviewRequiredOnRequestError(int status, String code, CapturedOutput output) {
+        stubPost(status, code, null);
 
-        run(client -> assertThatThrownBy(() -> client.transfer(REQUEST))
-                .isInstanceOf(BankTransferException.class)
-                .hasMessageContaining("idempotencyKey=15")
-                .hasMessageContaining("status=" + status)
-                .hasMessageContaining("code=" + code)
-                .hasMessageContaining(failureCode == null ? "status=" : "failureCode=" + failureCode)
-                .hasNoCause()
-                .message().doesNotContain(ACCOUNT_NO));
-
-        if (failureCode != null) {
-            assertThat(output).contains("failureCode=" + failureCode);
-        }
+        run(client -> assertThat(client.transfer(REQUEST))
+                .isEqualTo(new BankTransferOutcome.ReviewRequired("POST " + status + " " + code)));
         assertThat(output).doesNotContain(ACCOUNT_NO);
     }
 
     @Test
-    @DisplayName("응답이 5초(read-timeout)를 넘으면 결과 불명 예외를 던진다")
-    void failsOnReadTimeout(CapturedOutput output) {
+    @DisplayName("POST 401 UNAUTHORIZED는 Unauthorized")
+    void unauthorizedOnTransfer() {
+        stubPost(401, "UNAUTHORIZED", null);
+
+        run(client -> assertThat(client.transfer(REQUEST))
+                .isEqualTo(new BankTransferOutcome.Unauthorized("POST 401 UNAUTHORIZED")));
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({
+            "500, INTERNAL_ERROR",
+            "503, SERVICE_UNAVAILABLE",
+            "404, NOT_FOUND",
+            "400, SOMETHING_ELSE",
+            "401, OTHER"
+    })
+    @DisplayName("POST 5xx와 표에 없는 응답은 Unknown")
+    void unknownOnOtherResponse(int status, String code) {
+        stubPost(status, code, null);
+
+        run(client -> assertThat(client.transfer(REQUEST))
+                .isEqualTo(new BankTransferOutcome.Unknown("POST " + status + " " + code)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            "200 idempotencyKey 불일치 | 200 | tr-1 | 16 | COMPLETED | | 35000",
+            "200 amount 불일치 | 200 | tr-1 | 15 | COMPLETED | | 35001",
+            "422 idempotencyKey 불일치 | 422 | tr-1 | 16 | FAILED | INVALID_ACCOUNT | 35000",
+            "422 amount 불일치 | 422 | tr-1 | 15 | FAILED | INVALID_ACCOUNT | 1"
+    })
+    @DisplayName("POST 200, 422인데 idempotencyKey, amount가 요청과 다르면 ReviewRequired")
+    void reviewRequiredOnMismatch(String name, int status, String transferId, String key, String recordStatus,
+                                  String failureCode, Long amount) {
+        stubPost(status, failureCode, record(transferId, key, recordStatus, failureCode, amount));
+
+        run(client -> assertThat(client.transfer(REQUEST)).isInstanceOf(BankTransferOutcome.ReviewRequired.class));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            "200 transferId 누락 | 200 | | 15 | COMPLETED | | 35000",
+            "200 status 누락 | 200 | tr-1 | 15 | | | 35000",
+            "200 amount 누락 | 200 | tr-1 | 15 | COMPLETED | |",
+            "200인데 FAILED | 200 | tr-1 | 15 | FAILED | INVALID_ACCOUNT | 35000",
+            "422 transferId 누락 | 422 | | 15 | FAILED | INVALID_ACCOUNT | 35000",
+            "422 status 누락 | 422 | tr-1 | 15 | | INVALID_ACCOUNT | 35000",
+            "422 failureCode 누락 | 422 | tr-1 | 15 | FAILED | | 35000",
+            "422 알 수 없는 failureCode | 422 | tr-1 | 15 | FAILED | ACCOUNT_FROZEN | 35000",
+            "422인데 COMPLETED | 422 | tr-1 | 15 | COMPLETED | | 35000"
+    })
+    @DisplayName("POST 200, 422인데 필수값 누락, 알 수 없는 failureCode, 상태 코드와 다른 status면 Unknown")
+    void unknownOnIncompleteRecord(String name, int status, String transferId, String key, String recordStatus,
+                                   String failureCode, Long amount) {
+        stubPost(status, failureCode, record(transferId, key, recordStatus, failureCode, amount));
+
+        run(client -> assertThat(client.transfer(REQUEST)).isInstanceOf(BankTransferOutcome.Unknown.class));
+    }
+
+    @Test
+    @DisplayName("POST 200인데 data가 없거나 422인데 data가 없으면 Unknown")
+    void unknownWithoutData() {
         bank.stubFor(post(TRANSFERS).willReturn(okJson("""
-                {"status":200,"message":"ok","data":{"transferId":"tr-1"}}
-                """).withFixedDelay(6_000)));
+                {"status":200,"message":"ok"}
+                """)));
+        run(client -> assertThat(client.transfer(REQUEST)).isInstanceOf(BankTransferOutcome.Unknown.class));
 
-        run(client -> assertThatThrownBy(() -> client.transfer(REQUEST))
-                .isInstanceOf(BankTransferException.class)
-                .hasMessageContaining("결과 불명")
-                .message().doesNotContain(ACCOUNT_NO));
-        assertThat(output).doesNotContain(ACCOUNT_NO);
+        stubPost(422, "INVALID_ACCOUNT", null);
+        run(client -> assertThat(client.transfer(REQUEST)).isInstanceOf(BankTransferOutcome.Unknown.class));
     }
 
     @Test
-    @DisplayName("연결할 수 없으면 결과 불명 예외를 던진다")
-    void failsOnConnectionRefused() {
+    @DisplayName("POST 응답이 5초(read-timeout)를 넘으면 Unknown")
+    void unknownOnReadTimeout(CapturedOutput output) {
+        bank.stubFor(post(TRANSFERS).willReturn(okJson(envelope(200, null,
+                record("tr-1", "15", "COMPLETED", null, 35000L))).withFixedDelay(6_000)));
+
+        run(client -> assertThat(client.transfer(REQUEST)).isInstanceOf(BankTransferOutcome.Unknown.class));
+        assertThat(output).contains("결과 불명").doesNotContain(ACCOUNT_NO);
+    }
+
+    @Test
+    @DisplayName("연결할 수 없으면 POST, GET 모두 Unknown")
+    void unknownOnConnectionRefused() {
         new ApplicationContextRunner()
                 .withConfiguration(autoConfigurations())
                 .withUserConfiguration(BankClientConfig.class)
                 .withPropertyValues(properties("http://localhost:1"))
-                .run(context -> assertThatThrownBy(() -> context.getBean(BankTransferClient.class).transfer(REQUEST))
-                        .isInstanceOf(BankTransferException.class)
-                        .hasMessageContaining("결과 불명"));
+                .run(context -> {
+                    BankTransferClient client = context.getBean(BankTransferClient.class);
+                    assertThat(client.transfer(REQUEST)).isInstanceOf(BankTransferOutcome.Unknown.class);
+                    assertThat(client.lookup("15", new BigDecimal("35000")))
+                            .isInstanceOf(BankTransferOutcome.Unknown.class);
+                });
     }
 
     @Test
-    @DisplayName("200인데 transferId가 없으면 예외를 던진다")
-    void failsWithoutTransferId() {
-        bank.stubFor(post(TRANSFERS).willReturn(okJson("""
-                {"status":200,"message":"ok"}
-                """)));
-
-        run(client -> assertThatThrownBy(() -> client.transfer(REQUEST))
-                .isInstanceOf(BankTransferException.class));
-    }
-
-    @Test
-    @DisplayName("금액에 소수가 있으면 은행을 부르지 않고 예외를 던진다")
-    void failsOnFractionalAmount() {
+    @DisplayName("금액에 소수가 있으면 은행을 부르지 않고 ReviewRequired")
+    void reviewRequiredOnFractionalAmount() {
         BankTransferRequest fractional =
                 new BankTransferRequest("15", "004", ACCOUNT_NO, "홍길동", new BigDecimal("35000.5"));
 
-        run(client -> assertThatThrownBy(() -> client.transfer(fractional))
-                .isInstanceOf(BankTransferException.class));
+        run(client -> assertThat(client.transfer(fractional)).isInstanceOf(BankTransferOutcome.ReviewRequired.class));
         bank.verify(0, postRequestedFor(urlPathEqualTo(TRANSFERS)));
+    }
+
+    // ===== 지급 조회 =====
+
+    @Test
+    @DisplayName("GET 200 COMPLETED + 검증 통과면 Completed. X-Api-Key를 보내고 경로에 멱등 키를 넣는다")
+    void lookupCompleted() {
+        bank.stubFor(get(TRANSFER_15).willReturn(okJson(envelope(200, null,
+                record("tr-1", "15", "COMPLETED", null, 35000L)))));
+
+        run(client -> assertThat(client.lookup("15", new BigDecimal("35000")))
+                .isEqualTo(new BankTransferOutcome.Completed("tr-1")));
+        bank.verify(1, getRequestedFor(urlPathEqualTo(TRANSFER_15))
+                .withHeader("X-Api-Key", equalTo(BANK_KEY))
+                .withHeader("X-Internal-Key", absent()));
+    }
+
+    @Test
+    @DisplayName("GET 200 FAILED + 알려진 failureCode면 Failed")
+    void lookupFailed() {
+        bank.stubFor(get(TRANSFER_15).willReturn(okJson(envelope(200, null,
+                record("tr-1", "15", "FAILED", "ACCOUNT_HOLDER_MISMATCH", 35000L)))));
+
+        run(client -> assertThat(client.lookup("15", new BigDecimal("35000")))
+                .isEqualTo(new BankTransferOutcome.Failed("tr-1", "ACCOUNT_HOLDER_MISMATCH")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            "idempotencyKey 불일치 | tr-1 | 16 | COMPLETED | | 35000",
+            "amount 불일치 | tr-1 | 15 | COMPLETED | | 1",
+            "transferId 누락 | | 15 | COMPLETED | | 35000",
+            "status 누락 | tr-1 | 15 | | | 35000",
+            "failureCode 누락 | tr-1 | 15 | FAILED | | 35000",
+            "알 수 없는 failureCode | tr-1 | 15 | FAILED | ACCOUNT_FROZEN | 35000"
+    })
+    @DisplayName("GET 200인데 누락, 불일치, 알 수 없는 failureCode면 ReviewRequired")
+    void lookupReviewRequired(String name, String transferId, String key, String recordStatus, String failureCode,
+                              Long amount) {
+        bank.stubFor(get(TRANSFER_15).willReturn(okJson(envelope(200, null,
+                record(transferId, key, recordStatus, failureCode, amount)))));
+
+        run(client -> assertThat(client.lookup("15", new BigDecimal("35000")))
+                .isInstanceOfSatisfying(BankTransferOutcome.ReviewRequired.class,
+                        review -> assertThat(review.reason()).startsWith("GET 200")));
+    }
+
+    @Test
+    @DisplayName("GET 404 TRANSFER_NOT_FOUND면 NotFound, 401이면 Unauthorized, 5xx와 그 밖은 Unknown")
+    void lookupErrors() {
+        stubGet(404, "TRANSFER_NOT_FOUND");
+        run(client -> assertThat(client.lookup("15", new BigDecimal("35000")))
+                .isInstanceOf(BankTransferOutcome.NotFound.class));
+
+        stubGet(401, "UNAUTHORIZED");
+        run(client -> assertThat(client.lookup("15", new BigDecimal("35000")))
+                .isEqualTo(new BankTransferOutcome.Unauthorized("GET 401 UNAUTHORIZED")));
+
+        stubGet(500, "INTERNAL_ERROR");
+        run(client -> assertThat(client.lookup("15", new BigDecimal("35000")))
+                .isEqualTo(new BankTransferOutcome.Unknown("GET 500 INTERNAL_ERROR")));
+
+        stubGet(404, "NOT_FOUND");
+        run(client -> assertThat(client.lookup("15", new BigDecimal("35000")))
+                .isEqualTo(new BankTransferOutcome.Unknown("GET 404 NOT_FOUND")));
+    }
+
+    private static void stubPost(int status, String code, String data) {
+        bank.stubFor(post(TRANSFERS).willReturn(aResponse().withStatus(status)
+                .withHeader("Content-Type", "application/json")
+                .withBody(envelope(status, code, data))));
+    }
+
+    private static void stubGet(int status, String code) {
+        bank.stubFor(get(TRANSFER_15).willReturn(aResponse().withStatus(status)
+                .withHeader("Content-Type", "application/json")
+                .withBody(envelope(status, code, null))));
     }
 
     private static void run(Consumer<BankTransferClient> assertion) {
