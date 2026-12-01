@@ -105,7 +105,8 @@ public class RestBankTransferClient implements BankTransferClient {
             return classifyTransferRecord(422, error == null ? null : error.data(), key, amount);
         }
         String reason = "POST " + status + (code == null ? "" : " " + code);
-        if (status == 400 && BAD_REQUEST_CODES.contains(code)) {
+        // Set.of는 null을 넣어 contains하면 예외라 먼저 확인한다 (code 없는 400은 결과 불명)
+        if (status == 400 && code != null && BAD_REQUEST_CODES.contains(code)) {
             return new BankTransferOutcome.ReviewRequired(reason);
         }
         if (status == 401 && UNAUTHORIZED.equals(code)) {

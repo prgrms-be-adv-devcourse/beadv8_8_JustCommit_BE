@@ -171,6 +171,20 @@ class RestBankTransferClientTest {
     }
 
     @Test
+    @DisplayName("POST 400인데 본문에 code가 없거나 본문을 읽을 수 없으면 예외 없이 Unknown")
+    void unknownOnBadRequestWithoutCode() {
+        stubPost(400, null, null);
+        run(client -> assertThat(client.transfer(REQUEST))
+                .isEqualTo(new BankTransferOutcome.Unknown("POST 400")));
+
+        bank.stubFor(post(TRANSFERS).willReturn(aResponse().withStatus(400)
+                .withHeader("Content-Type", "text/html")
+                .withBody("<html>Bad Request</html>")));
+        run(client -> assertThat(client.transfer(REQUEST))
+                .isEqualTo(new BankTransferOutcome.Unknown("POST 400")));
+    }
+
+    @Test
     @DisplayName("POST 응답이 5초(read-timeout)를 넘으면 Unknown")
     void unknownOnReadTimeout(CapturedOutput output) {
         bank.stubFor(post(TRANSFERS).willReturn(okJson(envelope(200, null,
