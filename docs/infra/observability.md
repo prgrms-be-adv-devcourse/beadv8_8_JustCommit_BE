@@ -95,7 +95,7 @@ sum by (outcome) (increase(replant_member_withdrawal_parallel_check_seconds_coun
 
 알림은 시간과 관계없이 항상 보냅니다. 두 서버가 24시간 켜져 있기 때문입니다([AWS](aws.md)).
 
-데이터 서버가 통째로 죽으면 Grafana도 같이 멈춰 위 알림이 하나도 오지 않습니다. 그래서 AWS 밖의 무료 외부 모니터(UptimeRobot, 운영진 계정)가 5분마다 `https://replant.kro.kr/grafana/api/health`(Nginx → 데이터 서버 Grafana)와 `https://replant.kro.kr/`을 열어 보고, 실패하면 같은 Slack 채널로 알립니다. 설정은 레포 밖(UptimeRobot 화면)에 있습니다.
+데이터 서버가 통째로 죽으면 Grafana도 같이 멈춰 위 알림이 하나도 오지 않습니다. 그래서 AWS 밖의 무료 외부 모니터(UptimeRobot, 운영진 계정)가 5분마다 `https://replant.kro.kr/grafana/api/health`(Nginx → 데이터 서버 Grafana)와 `https://replant.kro.kr/`을 열어 보고, 실패하면 인프라 담당에게 이메일 · UptimeRobot 앱 푸시로 알립니다. UptimeRobot 무료 플랜에는 Slack 연동이 없어(유료 Solo부터) 팀 Slack에는 뜨지 않습니다. 데이터 서버가 통째로 죽는 드문 경우를 위한 예비 수단이라 담당자가 받으면 충분하다고 봤습니다. 설정은 레포 밖(UptimeRobot 화면)에 있습니다.
 
 규칙 · 보내는 곳 · 반복 간격은 파일로 등록합니다: `deploy/observability/grafana/provisioning/alerting/` (`rules.yml` · `contact-points.yml` · `policies.yml`). 같은 알림 · 같은 서비스는 한 메시지로 묶고, 해소되지 않으면 1시간마다 다시 보냅니다.
 
