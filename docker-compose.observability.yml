@@ -136,6 +136,16 @@ services:
     command: ["--kafka.server=${DATA_IP}:9092"]
     mem_limit: 48m
 
+  # 외부 생존 확인 (#669). 공개 주소를 인터넷 쪽에서 열어 보고, Prometheus가 compose 네트워크로 결과를 읽는다. 포트를 열지 않음
+  blackbox-exporter:
+    <<: *common
+    image: prom/blackbox-exporter:v0.27.0
+    container_name: replant-blackbox-exporter
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./deploy/observability/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    mem_limit: 32m
+
 volumes:
   tempo-data:
   loki-data:

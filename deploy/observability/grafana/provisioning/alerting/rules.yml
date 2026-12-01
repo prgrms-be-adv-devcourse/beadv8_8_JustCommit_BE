@@ -42,6 +42,41 @@ groups:
     labels:
       team: replant
     isPaused: false
+  # 외부 생존 확인 (#669): 데이터 서버 blackbox-exporter가 공개 주소를 30초마다 연다 (prometheus.yml 「blackbox」)
+  - uid: replant-external-probe
+    title: 외부 접속 실패
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: min by (instance) (probe_success{job="blackbox"})
+        instant: true
+        intervalMs: 60000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: lt
+            params:
+            - 1
+    for: 2m
+    noDataState: Alerting
+    execErrState: Error
+    annotations:
+      summary: '{{ $labels.instance }} 를 밖에서 2분 넘게 열지 못함 (DNS · 인증서 · 앱 서버 Nginx · Gateway 중 하나). 데이터가 아예 없으면 데이터 서버 blackbox-exporter가 멈춘 것'
+    labels:
+      team: replant
+    isPaused: false
   - uid: replant-http-5xx
     title: 5xx 급증
     condition: C

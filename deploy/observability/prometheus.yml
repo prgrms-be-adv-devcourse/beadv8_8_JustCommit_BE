@@ -25,3 +25,23 @@ scrape_configs:
     static_configs:
       - targets: ["kafka-exporter:9308"]
         labels: { server: data }
+
+  # 외부 생존 확인 (#669): 공개 주소를 인터넷 쪽에서 연다 → DNS · 인증서 · 앱 서버 Nginx · Gateway까지 한 번에 확인
+  # 앱 서버가 통째로 죽으면 「서비스 다운」도 울리지만, Nginx · 인증서만 죽으면 이것만 울린다
+  - job_name: blackbox
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    static_configs:
+      - targets:
+          - https://replant.kro.kr/                          # 프론트 (Nginx 정적 파일)
+          - https://replant.kro.kr/api/v1/products?size=1    # API (Nginx → Gateway → product → DB)
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
