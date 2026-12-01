@@ -1,7 +1,7 @@
 # 확인 필요 인출 처리
 
 > 언제 읽나: 「인출 확인 필요」나 「은행 인증 실패」 알림을 받았거나, 은행 지급 결과를 자동으로 확정하지 못한 인출을 처리할 때
-> 상태: ✅ 확정 · 마지막 수정 2026-12-01 · 관련: [payment 정책](../services/payment.md#정책), [스케줄러](../reference/schedulers.md), [장애 처리](../conventions/resilience.md), [관측](observability.md), #390
+> 상태: ✅ 확정 · 마지막 수정 2026-12-02 · 관련: [payment 정책](../services/payment.md#정책), [스케줄러](../reference/schedulers.md), [장애 처리](../conventions/resilience.md), [관측](observability.md), #390
 
 ## 언제 생기나
 
@@ -23,7 +23,7 @@
 
 | 신호 | 내용 |
 |---|---|
-| 지표 | `payment_cash_outs_review_required` (확인 필요 인출 수), `payment_cash_outs_pending_oldest_age_seconds` (가장 오래된 `PENDING` 인출 나이), `payment_bank_unauthorized_total` (은행 401 횟수). 건수와 나이는 인출 지급 복구 스케줄러가 1분마다 갱신 |
+| 지표 | `payment_cash_outs_review_required` (확인 필요 인출 수), `payment_cash_outs_pending_oldest_requested_timestamp_seconds` (가장 오래된 `PENDING` 인출의 신청 시각, epoch 초. 없으면 0), `payment_bank_unauthorized_total` (은행 401 횟수). 건수와 신청 시각은 인출 지급 복구 스케줄러가 실행마다 갱신하고, 나이는 알림 쿼리가 `time()`으로 계산 |
 | 알림 규칙 | 「인출 확인 필요」, 「인출 결과 불명 지연」, 「은행 인증 실패」 → [알림 규칙](observability.md#알림-규칙) |
 | 로그 | payment ERROR 「인출 확인 필요(REVIEW_REQUIRED)」, 「은행 인증 실패(401)」, key-value `cashOutId`, `사유`. 은행 응답은 WARN 「은행 POST 확인 필요 응답」, 「은행 GET 결과 불명」, 「은행 GET 인증 실패」 |
 
