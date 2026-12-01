@@ -6,16 +6,73 @@
 //   K3s 파드 로그 ─────────┴─▶ loki.write ──▶ Loki 10.0.7.79:3100
 //   서비스 /actuator/prometheus ─┐
 //   앱 서버 CPU · 메모리 · steal ─┴─▶ remote_write ──▶ Prometheus 10.0.7.79:9090
-//   서비스 추적(OTLP HTTP 4318) ──▶ otelcol ──▶ Tempo 10.0.7.79:4317
+//   서비스 추적(OTLP HTTP 4318) ──▶ 꼬리 샘플링 ──▶ Tempo 10.0.7.79:4317
 //
 // 라벨: server(app) · service(member · market 등) · pod(K3s만)
 
-// ===================== 추적 (ADR 0027) =====================
-// 서비스(compose · K3s 파드)가 OTLP_TRACING_ENDPOINT=http://10.0.7.76:4318/v1/traces 로 보낸다
+// ===================== 추적 (ADR 0027 · 0036) =====================
+// 서비스(compose · K3s 파드)가 OTLP_TRACING_ENDPOINT=http://10.0.7.76:4318/v1/traces 로 보낸다.
+// 서비스는 100% 보내고(로그 traceId는 그대로), 여기서 추적 하나가 끝난 뒤 남길지 정한다 (#662)
 
 otelcol.receiver.otlp "services" {
   http {
     endpoint = "10.0.7.76:4318"
+  }
+
+  output {
+    traces = [otelcol.processor.tail_sampling.traces.input]
+  }
+}
+
+// 꼬리 샘플링 (ADR 0036): 아래 정책 중 하나라도 맞으면 남긴다.
+// 오류 · 느린 요청은 전부, 나머지 정상 요청은 10%만 Tempo로 보낸다
+otelcol.processor.tail_sampling "traces" {
+  // 첫 span을 받은 뒤 이만큼 기다려 같은 traceId의 span을 모은 다음 판단한다
+  decision_wait = "10s"
+  // 판단을 기다리며 메모리에 들고 있는 추적 수 상한. 부하 측정 최대(초당 약 200) × 10초 = 2천 건의 2.5배.
+  // 넘치면 오래된 것부터 버린다. Alloy 메모리 한도 256m (docker-compose.app.yml)
+  num_traces                  = 5000
+  expected_new_traces_per_sec = 200
+
+  // span 상태가 ERROR (처리 중 예외)
+  policy {
+    name = "error-status"
+    type = "status_code"
+
+    status_code {
+      status_codes = ["ERROR"]
+    }
+  }
+
+  // 5xx 응답 (예외 없이 503 등으로 끝난 요청). Micrometer가 span에 붙이는 outcome 태그
+  policy {
+    name = "server-error"
+    type = "string_attribute"
+
+    string_attribute {
+      key    = "outcome"
+      values = ["SERVER_ERROR"]
+    }
+  }
+
+  // 추적 전체가 500ms 넘게 걸린 요청
+  policy {
+    name = "slow"
+    type = "latency"
+
+    latency {
+      threshold_ms = 500
+    }
+  }
+
+  // 나머지 정상 요청은 10%
+  policy {
+    name = "sample-rest"
+    type = "probabilistic"
+
+    probabilistic {
+      sampling_percentage = 10
+    }
   }
 
   output {
