@@ -54,6 +54,7 @@ Gateway는 K3s Service 이름으로 market에 보내고 K3s가 살아 있는 파
 | 배포 태그 파일 | compose 서비스는 앱 서버 `~/replant/.env`의 `{서비스}_TAG`로 뜸(compose가 같은 폴더 `.env`를 자동으로 읽음). CD가 배포에 성공한 서비스만 갱신하고, 파일에 없으면 지금 떠 있는 컨테이너 태그로 채움. `docker-compose.app.yml`에는 `:latest` 폴백이 없어 태그가 없으면 오류로 멈춤 → 태그 없이 `up -d`해도 마지막 배포 버전이 뜸 (#590) |
 | 수동 다시 적용 | compose는 `docker compose -f docker-compose.app.yml up -d [서비스]`(태그 파일대로). K3s 매니페스트는 `kubectl apply` 직접 금지(이미지가 `:latest`로 되돌아감) → `bash deploy/k3s/apply.sh <파일>`(지금 이미지 유지) |
 | GHCR 로그인 | 실행마다 `GITHUB_TOKEN`으로 임시 폴더에 로그인 · 끝나면 지움 (서버 `~/.docker` 설정은 그대로) |
+| 옛 이미지 정리 | 배포에 성공하면 `deploy/scripts/cleanup-images.sh --apply` (#674). replant 서비스 이미지(`replant-{서비스}`)만 대상: 서비스마다 컨테이너 · 파드가 쓰는 이미지 + 배포 태그 파일의 태그 + 그다음으로 새 태그 1개(되돌리기용)를 남기고 나머지 태그(`latest` 포함)를 지움. compose는 `docker rmi`, K3s는 `k3s crictl rmi`, 둘 다 `-f` 없이 하나씩이라 쓰는 이미지는 지워지지 않음. 볼륨 · 다른 이미지(404-express · 503-bank · alloy · redis · K3s 시스템)는 건드리지 않음. 인자 없이 실행하면 지울 목록만 출력(dry-run). 배포마다 이미지가 쌓여 디스크가 80~83%까지 찼음 |
 | 실패 | 빌드가 하나라도 실패하면 배포하지 않음. 롤아웃 실패 시 옛 파드가 계속 응답하고, 되돌리기는 `kubectl -n replant rollout undo` |
 | 기동 대기 | compose 서비스는 `--wait`로 healthy까지 기다림. 헬스체크 `start_period` 120초 + 10초 × 3번 실패 = 최대 약 150초 (`--wait-timeout 180`), K3s는 `rollout status --timeout=5m` |
 | 실패 로그 | 실패한 그때 Actions 로그에 남김: compose는 컨테이너 상태 · 헬스체크 기록 · `docker logs --tail 80`, K3s는 최근 파드 2개의 상태 · 이벤트 · 로그(`--previous` 포함). 공개 로그라 `docker inspect` · `kubectl describe` 전체는 찍지 않고 `password` · `secret` · `token` · `key` 값과 URL 안 비밀번호는 `***`로 가림 |
