@@ -6,7 +6,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
-// 주문 상세의 판매자별 리뷰 상태 (#644). 판매자 주문은 sellerOrderId 순
+// 주문 상세의 판매자별 리뷰 상태 (#644). 판매자 주문은 sellerOrderId 순.
+// sellerWithdrawn: 복제본의 탈퇴 여부(복제본이 없으면 false). 화면은 닉네임이 아니라 이 값으로 판매자 상점 링크를 숨긴다
 public record OrderReviewStatusResponse(
   Long orderId,
   Summary summary,
@@ -28,6 +29,7 @@ public record OrderReviewStatusResponse(
     Long sellerOrderId,
     Long sellerId,
     String sellerNickname,
+    boolean sellerWithdrawn,
     LocalDateTime writableUntil
   ) {
   }
@@ -37,6 +39,7 @@ public record OrderReviewStatusResponse(
     Long sellerOrderId,
     Long sellerId,
     String sellerNickname,
+    boolean sellerWithdrawn,
     List<String> productNames,
     LocalDateTime confirmedAt,
     LocalDateTime writableUntil,

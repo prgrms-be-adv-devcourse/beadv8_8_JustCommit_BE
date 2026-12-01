@@ -27,6 +27,7 @@ public record OrderDetailResponse(
     public record SellerOrderDetail(
             Long id,
             Long sellerId,
+            boolean sellerWithdrawn, // 복제본의 탈퇴 여부(없으면 false). 화면은 이 값으로 판매자 상점 링크를 숨긴다
             List<OrderItemDetail> items,
             BigDecimal totalAmount,
             LocalDateTime confirmedAt,

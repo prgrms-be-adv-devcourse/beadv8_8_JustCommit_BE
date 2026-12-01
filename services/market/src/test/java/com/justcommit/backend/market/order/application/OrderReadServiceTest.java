@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -131,6 +132,7 @@ class OrderReadServiceTest {
 
         when(productQuery.getProducts(List.of(101L, 102L)))
                 .thenReturn(List.of(product(101L, "https://img/monstera.jpg"))); // 102는 사진 없음
+        when(memberQuery.getWithdrawnIds(List.of(20L, 21L))).thenReturn(Set.of(21L));
 
         var response = orderReadService.buyerOrder(10L, 9L);
 
@@ -148,6 +150,8 @@ class OrderReadServiceTest {
         assertThat(response.sellerOrders().get(0).items().getFirst().purchaseConfirmable()).isTrue();
         assertThat(response.sellerOrders().get(1).shipmentStatus()).isEqualTo("READY");
         assertThat(response.sellerOrders().get(1).items().getFirst().purchaseConfirmable()).isFalse();
+        assertThat(response.sellerOrders()).extracting(seller -> seller.sellerWithdrawn())
+                .containsExactly(false, true);
         verify(shipmentQuery).findBySellerOrderIds(List.of(7L, 8L));
     }
 

@@ -69,6 +69,17 @@ class ReplicaMemberClientTest {
   }
 
   @Test
+  @DisplayName("탈퇴 회원 id 일괄 조회: 닉네임이 아니라 탈퇴 표시로 판단하고, 복제본이 없으면 탈퇴로 보지 않는다")
+  void withdrawnIds() {
+    List<Long> ids = List.of(7L, 8L, 9L);
+    // 7은 닉네임이 「탈퇴한 회원」인 정상 회원, 8은 탈퇴, 9는 복제본 없음
+    List<MemberReplica> replicas = List.of(replica(7L, "탈퇴한 회원", false), replica(8L, "초록손", true));
+    when(repository.findAllById(ids)).thenReturn(replicas);
+
+    assertThat(client.getWithdrawnIds(ids)).containsExactly(8L);
+  }
+
+  @Test
   @DisplayName("주소 암호문이 있으면 기본 주소(isDefault)를 택배 예약용 주소로 돌려준다")
   void defaultAddressFromReplica() {
     MemberReplica replica = replicaWithAddresses(7L, "v1.k1:addresses");
