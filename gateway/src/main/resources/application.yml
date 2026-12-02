@@ -88,6 +88,35 @@ spring:
                     redis-rate-limiter.requestedTokens: 12
                     key-resolver: "#{@clientIpKeyResolver}"
                     throw-on-limit: true
+            # 중복 확인 (#764): 가입된 번호 · 닉네임을 대입해 알아내는 것을 막으려고 IP당 제한. 입력 중에 여러 번 부르므로
+            # 품종 의미 검색과 같은 값(처음 10번 연속 가능, 그 뒤 6초마다 1번), 경로마다 따로 셈.
+            # 카카오 로그인 시작(/oauth2/authorization/kakao)은 제한 없음: 브라우저 이동 흐름이라 429면 화면이 깨짐
+            - id: member-nickname-availability
+              uri: ${MEMBER_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/users/nicknameAvailability
+                - Method=GET
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: 1
+                    redis-rate-limiter.burstCapacity: 60
+                    redis-rate-limiter.requestedTokens: 6
+                    key-resolver: "#{@clientIpKeyResolver}"
+                    throw-on-limit: true
+            - id: member-phone-availability
+              uri: ${MEMBER_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/users/phoneAvailability
+                - Method=GET
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: 1
+                    redis-rate-limiter.burstCapacity: 60
+                    redis-rate-limiter.requestedTokens: 6
+                    key-resolver: "#{@clientIpKeyResolver}"
+                    throw-on-limit: true
             # 최종 탈퇴는 3곳 확인 · 카카오 연결 해제 · DB/Redis 처리가 이어져 기본 10초를 넘을 수 있어 이 경로만 20초 (#407)
             - id: member-withdrawal
               uri: ${MEMBER_SERVICE_URL:http://localhost:8081}
