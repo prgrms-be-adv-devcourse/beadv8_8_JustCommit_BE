@@ -152,7 +152,10 @@ services:
       - /proc:/host/proc:ro # 앱 서버 CPU · 메모리 · steal
       - /sys:/host/sys:ro
       - /:/host/root:ro
-    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 320MiB # 한도에 닿기 전에 Go GC가 메모리를 돌려받게 한다 (#746)
+    # 256m이면 평소에도 87~91%(알림 기준 90%), 꼬리 샘플링(#662)이 판단 대기 추적을 메모리에 들고 있어 384m로 (#746)
+    mem_limit: 384m
     restart: unless-stopped
     logging:
       driver: json-file
