@@ -1,12 +1,18 @@
 # 문서 변경 기록
 
 > 언제 읽나: 작업을 시작하기 전, 최근에 바뀐 설계를 확인할 때
-> 상태: ✅ 확정 · 마지막 수정 2026-12-02 · 관련: 모든 docs
+> 상태: ✅ 확정 · 마지막 수정 2026-12-03 · 관련: 모든 docs
 
 이 파일은 직접 고치지 않습니다. 변경 기록은 `docs/changelog.d/<이슈번호>.md`에 쓰고, Sprint 종료 때 `scripts/changelog.py merge`로 여기에 통합합니다 → [작성 규칙](changelog.d/README.md). 형식: `날짜 · 문서 · 바뀐 내용 (#이슈번호)`. 2026-11-24 전의 기록은 직접 쓴 것이라 줄 끝이 PR 번호인 항목, 이슈 번호인 항목, 번호가 없는 항목이 섞여 있습니다
 
 ## 기록
 
+- 2026-12-03 · open-questions.md · 최종 문서 검토에 따라 미정 목록 4건과 후속 검토 2건 정리 (#769)
+- 2026-12-03 · reference/internal-apis.md, reference/external-apis.md, services/market.md, services/settlement.md · 마켓, 결제, 정산 API 경로를 코드에 맞춤 (#396)
+- 2026-12-02 · open-questions.md, flows/order-payment.md, services/payment.md, reference/schedulers.md · 마켓, 결제, 정산 미정 행 정리 (#766)
+- 2026-12-02 · services/gateway.md · reference/external-apis.md · 중복 확인(`nicknameAvailability` · `phoneAvailability`)에 IP당 요청 수 제한(연속 10회, 6초마다 1회분), 카카오 로그인 시작은 제한 없음으로 확정 (#764)
+- 2026-12-02 · open-questions.md · 「요청 수 제한 값」 행 삭제 (#764)
+- 2026-12-02 · open-questions.md · reference/internal-apis.md · flows/image-review.md · flows/signup-and-replica.md · services/member.md · decisions/0039-member-account-transport.md · 판매자 고지 문구 및 30일 재가입 제한 사유 확정 반영, 강제 탈퇴 운영 항목 제거, 계좌 조회 전송 보호 확정과 개인정보 처리 후속 검토 정리 (#761)
 - 2026-12-02 · services/gateway.md · 「하는 일」 요청 수 제한을 IP 기준(로그인 · 인증번호 · 가입 계정 안내 · 품종 의미 검색)과 회원 ID 기준(챗봇)으로 나눠 적음 (#757)
 - 2026-12-02 · reference/kafka-topics.md · `SellerOrderPaid` · `SellerOrderCancelled` · `SellerOrderAccepted` · `SellerOrderRejected`의 `itemSummary`, `OrderItemAutoConfirmed`의 `productName` 코드 반영, 이 다섯 이벤트 `version` 2 (#755)
 - 2026-12-02 · services/notification.md · 「정책」 판매자 알림에 정산 완료(금액) · 정산 회수(정산금이 음수) 추가. `settlement.events.v1` 구독과 반품 알림 4종을 코드에 연결 (#752)
