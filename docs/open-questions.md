@@ -8,8 +8,8 @@
 | 항목 | 지금 안 · 어긋난 곳 | 담당 | 기한 |
 |---|---|---|---|
 | Saga 결제 보상 목록 | 결제 흐름만 정리 | 성수 | Sprint 1 |
-| 이벤트별 payload 필드 | 이벤트 이름은 확정 → [Kafka 토픽 표](reference/kafka-topics.md) | 각 발행 서비스 (#227) | Sprint 1 |
-| 내부 API 경로 | 🟨 제안 행 | 각 담당 | 서비스 분리 때 |
+| 이벤트별 payload 필드 | 이벤트 이름은 확정 → [Kafka 토픽 표](reference/kafka-topics.md). product(`product.events.v1` 7종 · `product.review.v1`) payload는 확정 | 각 발행 서비스 (#227) | Sprint 1 |
+| 내부 API 경로 | 🟨 제안 행 → [내부 API 목록](reference/internal-apis.md). product · ai 행은 모두 확정 | 각 담당 | 서비스 분리 때 |
 | 계좌 조회 전송 구간 암호화 | member가 복호화해 응답 (노션 2.3) | member · 결제 담당 | – |
 | 요청 수 제한 값 | 카카오 로그인 시작 · 중복 확인 | Gateway | 시간이 남으면 |
 | 탈퇴 기록 30일 보관 근거 | 이메일 · 휴대폰 HMAC을 재가입 제한용으로 30일 보관. 개인정보 처리 근거 · 고지 방식, 판매자 동의 기록 보존 의무 확인 필요 | member | 운영 전 |
