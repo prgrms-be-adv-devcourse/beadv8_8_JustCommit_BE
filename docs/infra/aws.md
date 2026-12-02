@@ -30,6 +30,6 @@ RDS · ElastiCache · Rekognition 등 그 밖의 서비스는 aws 채널에 근�
 
 - 액세스 키 · `.pem`은 레포 · 채팅 · 문서에 남기지 않습니다 (유출 2OUT).
 - 외부 공개 포트는 80 · 443만, SSH 22는 팀원 IP만 엽니다.
-- HTTPS는 Let’s Encrypt + Certbot 자동 갱신 (replant.kro.kr)
+- HTTPS는 Let’s Encrypt + Certbot 자동 갱신 (replant.kro.kr). 브라우저와 Nginx 사이는 HTTP/2, Nginx → Gateway는 HTTP/1.1 (`deploy/nginx/replant.conf` 머리말, #742)
 - EC2 자동 실행은 운영진 지침상 09:00~18:00이지만, 지금 두 서버는 24시간 켜져 있습니다 (2026-12-01 uptime 앱 서버 15일 · 데이터 서버 54일). 알림도 시간과 관계없이 보냅니다 ([관측](observability.md))
 - 지원 기간이 끝나기 2주 안에 개인 계정 · 로컬로 옮깁니다.
