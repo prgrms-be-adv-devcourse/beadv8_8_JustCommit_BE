@@ -1,6 +1,6 @@
 # Grafana 알림 규칙 (#301). 원본 기준: docs/infra/observability.md 「알림 규칙」
 # 1분마다 계산, A(PromQL) 결과를 C(기준값)와 비교. 보내는 곳 · 반복 간격은 contact-points.yml · policies.yml
-# 화면에서 고칠 수 없다 → 이 파일을 고친 뒤 Grafana 재시작
+# 화면에서 고칠 수 없다 → 이 파일을 고쳐 develop에 머지하면 Observability Deploy가 Grafana를 재시작한다 (#744)
 apiVersion: 1
 groups:
 - orgId: 1
