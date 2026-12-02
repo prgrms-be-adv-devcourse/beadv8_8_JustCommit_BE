@@ -1,0 +1,79 @@
+# 관측 설정이 바뀐 develop 머지를 서버에 반영한다 (#744). 규칙 원본: docs/infra/deploy.md 「CI/CD」 표의 「관측 설정 반영」 행
+# CD(cd.yml)는 서비스 이미지만 배포한다. 관측 설정은 그동안 사람이 서버에서 직접 반영해서,
+# 머지된 알림 규칙이 운영에서 꺼져 있던 일이 있었다 (위키 「infra 트러블슈팅: 데이터 서버 관측 설정 미반영」)
+#
+# data:  데이터 서버 러너(라벨 replant-data)가 ~/replant 를 pull 하고 deploy/observability/apply.sh 로 바뀐 컨테이너만 재시작
+# alloy: 앱 서버 러너(replant-app)가 Alloy 설정이 서버 것과 다르면 검사 → 덮어쓰기 → replant-alloy 재시작
+# 레포 변수 OBS_DEPLOY가 'true'일 때만 실행 (데이터 서버 러너를 등록하기 전에는 job이 러너를 기다리며 멈추지 않게)
+name: Observability Deploy
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - docker-compose.observability.yml
+      - deploy/observability/**
+  workflow_dispatch:
+
+# CD와 따로, 이 워크플로끼리만 한 번에 하나씩
+concurrency:
+  group: obs-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  data:
+    if: vars.OBS_DEPLOY == 'true'
+    runs-on: [self-hosted, replant-data]
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: pull · 바뀐 컨테이너 재시작
+        run: |
+          set -euo pipefail
+          cd "$HOME/replant"
+          # 서버에서 누가 파일을 손으로 고쳐 두었으면 덮어쓰지 않고 멈춘다 (--ff-only, 바뀐 파일 목록 출력)
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "::error::데이터 서버 ~/replant 에 커밋하지 않은 변경이 있어 멈춤"; git status --short; exit 1
+          fi
+          old=$(git rev-parse HEAD)
+          git pull --ff-only --quiet origin develop
+          echo "$(git rev-parse --short "$old") → $(git rev-parse --short HEAD)"
+          bash deploy/observability/apply.sh "$old"
+
+  alloy:
+    if: vars.OBS_DEPLOY == 'true'
+    runs-on: [self-hosted, replant-app]
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: deploy/observability/alloy
+          persist-credentials: false
+
+      - name: Alloy 설정 반영
+        run: |
+          set -euo pipefail
+          src=deploy/observability/alloy/config.alloy
+          dst="$HOME/replant/deploy/observability/alloy/config.alloy"
+          if cmp -s "$src" "$dst"; then echo "Alloy 설정 같음, 건너뜀"; exit 0; fi
+          # 지금 떠 있는 Alloy와 같은 이미지로 검사. 틀렸으면 서버 파일을 바꾸지 않는다
+          image=$(docker inspect -f '{{.Config.Image}}' replant-alloy)
+          docker run --rm -v "$PWD/deploy/observability/alloy:/c:ro" "$image" validate /c/config.alloy
+          cp -p "$dst" "$dst.prev"   # 바로 전 설정 (되돌리기: cat $dst.prev > $dst 뒤 docker restart replant-alloy)
+          cat "$src" > "$dst"        # 컨테이너가 파일 하나를 마운트해서, 파일을 바꿔 끼우지 않고 내용만 덮어쓴다
+          docker restart replant-alloy >/dev/null
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:12345/-/ready >/dev/null 2>&1; then echo "Alloy 정상"; exit 0; fi
+            sleep 2
+          done
+          echo "::error::Alloy가 60초 안에 준비되지 않음 — $dst.prev 로 되돌릴 수 있음"
+          docker logs --tail 30 replant-alloy 2>&1 | grep -i error | tail -10 || true
+          exit 1
