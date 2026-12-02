@@ -1,1 +1,0 @@
-- 2026-11-30 · perf/search-chatbot.md · 「챗봇 답변 스트리밍 (#635)」 운영 측정 추가: 첫 글자 p50 · p95 671 · 2,201ms(기존 전체 1,581 · 2,935ms), 버퍼링 없음 확인, k6 `STREAM=1` · `stage_timing.py --only chatbot-stream` (#635)

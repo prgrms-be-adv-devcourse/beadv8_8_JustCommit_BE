@@ -1,2 +1,0 @@
-- 2026-11-29 · perf/search-chatbot.md · #636 개선 뒤 운영 측정 결과 표 채움: 품종 의미 검색 p50 474 → 101 · p95 584 → 223ms(`embedding` p50 413 → 3ms, 캐시 적중률 86%), 챗봇 `embedding` p50 163 → 5ms · `search` 34 · 139ms(적중률 50%, `total`은 `answer` 차이가 대부분) (#636)
-- 2026-11-29 · perf/search-chatbot.md · 품종 의미 검색 `vector_search` 느린 무리 원인 확인: DB 버퍼가 아니라 같은 커넥션 10번째 실행부터 일반 계획으로 바뀌며 `CAST(:v AS vector)`를 행마다 다시 계산, 수정은 #698 (#636)
