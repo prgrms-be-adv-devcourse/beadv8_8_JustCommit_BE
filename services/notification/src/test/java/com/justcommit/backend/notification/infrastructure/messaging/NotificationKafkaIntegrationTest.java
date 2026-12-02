@@ -76,6 +76,52 @@ class NotificationKafkaIntegrationTest {
     }
 
     @Test
+    @DisplayName("settlement.events.v1의 SettlementCompleted를 받으면 판매자에게 금액이 담긴 정산 알림이 생긴다 (#752)")
+    void createsSettlementCompletedNotification() {
+        // settlement가 보내는 칸 그대로 (알림이 쓰지 않는 금액 칸도 실어 보냄)
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("settlementId", 5701L);
+        payload.put("sellerOrderId", 5701L);
+        payload.put("sellerId", SELLER);
+        payload.put("saleAmount", 30000);
+        payload.put("fee", 3000);
+        payload.put("sellerBurdenAmount", 0);
+        payload.put("payoutAmount", 27000);
+        payload.put("itemSummary", "몬스테라 외 1건");
+        payload.put("completedAt", "2026-12-02T10:00:00");
+        kafkaTemplate.send(KafkaTopics.SETTLEMENT_EVENTS, String.valueOf(SELLER),
+                envelope("SettlementCompleted", String.valueOf(SELLER), payload));
+
+        Notification notification = await("SETTLEMENT_COMPLETED:5701");
+        assertThat(notification.getMemberId()).isEqualTo(SELLER);
+        assertThat(notification.getType()).isEqualTo(NotificationType.SETTLEMENT_COMPLETED);
+        assertThat(notification.getSellerOrderId()).isEqualTo(5701L);
+        assertThat(notification.getItemSummary()).isEqualTo("몬스테라 외 1건");
+        assertThat(notification.getMessage()).isEqualTo("정산이 완료돼 27,000원이 지급됐어요.");
+    }
+
+    @Test
+    @DisplayName("market.events.v1의 ReturnRequested를 받으면 판매자에게 반품 신청 알림이 생긴다 (#752)")
+    void createsReturnRequestedNotification() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("returnRequestId", 5801L);
+        payload.put("orderItemId", 1L);
+        payload.put("orderId", 1L);
+        payload.put("sellerOrderId", 5801L);
+        payload.put("buyerId", BUYER);
+        payload.put("sellerId", SELLER);
+        payload.put("productName", "몬스테라");
+        payload.put("reason", "DAMAGED");
+        payload.put("requestedAt", "2026-12-02T10:00:00");
+        kafkaTemplate.send(KafkaTopics.MARKET_EVENTS, "5801", envelope("ReturnRequested", "5801", payload));
+
+        Notification notification = await("RETURN_REQUESTED:5801");
+        assertThat(notification.getMemberId()).isEqualTo(SELLER);
+        assertThat(notification.getType()).isEqualTo(NotificationType.SELLER_RETURN_REQUESTED);
+        assertThat(notification.getItemSummary()).isEqualTo("몬스테라");
+    }
+
+    @Test
     @DisplayName("[S-H02] 같은 배송 이벤트를 두 번 받아도 구매자 · 판매자 알림은 한 건씩이다")
     void sameEventTwiceCreatesOnce() {
         String event = envelope("ShipmentStatusChanged", "5201", shipmentPayload(5201L));

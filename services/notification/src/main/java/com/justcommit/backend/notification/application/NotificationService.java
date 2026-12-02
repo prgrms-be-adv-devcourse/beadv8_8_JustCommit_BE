@@ -61,6 +61,14 @@ public class NotificationService {
         save(memberId, type, orderId, sellerOrderId, () -> itemSummary, eventKey);
     }
 
+    // 문구가 이벤트마다 다른 주문 쪽 알림 (정산 금액). 판매자 알림이라 판매 주문 상세(sellerOrderId)로 이동한다
+    @Transactional
+    public void createWithMessage(Long memberId, NotificationType type, String message, Long sellerOrderId,
+                                  String itemSummary, String eventKey) {
+        save(memberId, type, eventKey, () -> new Notification(memberId, type, truncate(message), null, sellerOrderId,
+                null, itemSummary, eventKey));
+    }
+
     // 검수 통과 · 반려 알림: 누르면 상품으로 이동하고, 상품명을 상품 요약 칸에 둔다.
     // detail(반려 사유)이 있으면 문구 뒤에 붙인다. 알림 문구 칸 길이(255)를 넘으면 자른다
     @Transactional

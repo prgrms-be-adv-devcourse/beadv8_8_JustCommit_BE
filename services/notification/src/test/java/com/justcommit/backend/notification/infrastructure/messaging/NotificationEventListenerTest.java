@@ -4,6 +4,11 @@ import com.justcommit.backend.notification.infrastructure.messaging.event.Purcha
 import com.justcommit.backend.notification.infrastructure.messaging.event.OrderItemAutoConfirmedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ImageReviewDelayedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.OrderItemCancelledEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.OrderItemReturnedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedBy;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnRequestedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.SettlementCompletedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ProductAdminHiddenEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ProductApprovedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ProductRejectedEvent;
@@ -210,6 +215,77 @@ class NotificationEventListenerTest {
         verify(notificationService).createForRole(RecipientRole.ADMIN, NotificationType.ADMIN_REVIEW_DELAYED,
                 "검수 확인이 늦어진 상품이 3건 있어요. 24시간이 지나면 자동 반려돼요.", "ADMIN_REVIEW_DELAYED:e-1");
         verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @DisplayName("반품 신청은 판매자에게만, 반품 상품명을 상품 요약으로 알린다 (#752)")
+    void notifiesSellerOnReturnRequested() {
+        listener.onReturnRequested(new ReturnRequestedEvent(5L, 11L, ORDER_ID, SELLER_ORDER_ID, BUYER, SELLER,
+                "몬스테라", LocalDateTime.now()));
+
+        verify(notificationService).create(SELLER, NotificationType.SELLER_RETURN_REQUESTED, null, SELLER_ORDER_ID,
+                "몬스테라", "RETURN_REQUESTED:5");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @DisplayName("48시간 자동 승인된 반품은 판매자에게 알린다 (#752)")
+    void notifiesSellerOnAutoApprovedReturn() {
+        listener.onReturnApproved(returnDecided(ReturnDecidedBy.AUTO));
+
+        verify(notificationService).create(SELLER, NotificationType.SELLER_RETURN_AUTO_APPROVED, null,
+                SELLER_ORDER_ID, "몬스테라", "RETURN_AUTO_APPROVED:5");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @DisplayName("판매자가 직접 승인한 반품은 알림을 만들지 않는다 (#752)")
+    void skipsReturnApprovedBySeller() {
+        listener.onReturnApproved(returnDecided(ReturnDecidedBy.SELLER));
+
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @DisplayName("반품 거절은 구매자에게 주문으로 이동하는 알림을 만든다 (#752)")
+    void notifiesBuyerOnReturnRejected() {
+        listener.onReturnRejected(returnDecided(ReturnDecidedBy.SELLER));
+
+        verify(notificationService).create(BUYER, NotificationType.RETURN_REJECTED, ORDER_ID, SELLER_ORDER_ID,
+                "몬스테라", "RETURN_REJECTED:5");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @DisplayName("반품 환불이 확정되면 구매자에게 알린다 (#752)")
+    void notifiesBuyerOnOrderItemReturned() {
+        listener.onOrderItemReturned(new OrderItemReturnedEvent(5L, 11L, ORDER_ID, SELLER_ORDER_ID, BUYER, SELLER,
+                "몬스테라", new BigDecimal("30000"), LocalDateTime.now()));
+
+        verify(notificationService).create(BUYER, NotificationType.RETURN_REFUNDED, ORDER_ID, SELLER_ORDER_ID,
+                "몬스테라", "RETURN_REFUNDED:5");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @ParameterizedTest(name = "정산금 {0} → {1}")
+    @CsvSource({
+            "27000, SETTLEMENT_COMPLETED, '정산이 완료돼 27,000원이 지급됐어요.'",
+            "0, SETTLEMENT_COMPLETED, '정산이 완료돼 0원이 지급됐어요.'",
+            "-6000, SETTLEMENT_COLLECTED, '정산이 완료돼 판매자 부담금 6,000원을 회수했어요.'"
+    })
+    @DisplayName("정산 완료는 판매자에게 금액을 넣은 문구로 1번 알리고, 음수 정산은 회수 알림으로 (#752)")
+    void notifiesSellerOnSettlementCompleted(String payout, NotificationType type, String message) {
+        listener.onSettlementCompleted(new SettlementCompletedEvent(3L, SELLER_ORDER_ID, SELLER,
+                new BigDecimal(payout), ITEM_SUMMARY, LocalDateTime.now()));
+
+        verify(notificationService).createWithMessage(SELLER, type, message, SELLER_ORDER_ID, ITEM_SUMMARY,
+                "SETTLEMENT_COMPLETED:3");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    private ReturnDecidedEvent returnDecided(ReturnDecidedBy decidedBy) {
+        return new ReturnDecidedEvent(5L, 11L, ORDER_ID, SELLER_ORDER_ID, BUYER, SELLER, "몬스테라", decidedBy,
+                LocalDateTime.now());
     }
 
     private SellerOrderRejectedEvent rejectedEvent(SellerOrderRejectReason reason) {

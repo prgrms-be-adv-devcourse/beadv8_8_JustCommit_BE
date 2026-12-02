@@ -6,19 +6,27 @@ import com.justcommit.backend.common.messaging.KafkaTopics;
 import com.justcommit.backend.notification.infrastructure.messaging.event.OrderItemAutoConfirmedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ImageReviewDelayedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.OrderItemCancelledEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.OrderItemReturnedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ProductApprovedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ProductAdminHiddenEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ProductRejectedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.PurchaseConfirmedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedBy;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnRequestedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SellerOrderAcceptedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SellerOrderCancelledEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SellerOrderPaidEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SellerOrderRejectReason;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SellerOrderRejectedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.SettlementCompletedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ShipmentStatusChangedEvent;
 import com.justcommit.backend.notification.application.NotificationService;
 import com.justcommit.backend.notification.domain.NotificationType;
 import com.justcommit.backend.notification.domain.RecipientRole;
+import java.math.BigDecimal;
+import java.text.NumberFormat;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -49,6 +57,20 @@ public class NotificationEventListener {
             case "PurchaseConfirmed" -> onPurchaseConfirmed(read(envelope, PurchaseConfirmedEvent.class));
             case "OrderItemAutoConfirmed" -> onOrderItemAutoConfirmed(read(envelope, OrderItemAutoConfirmedEvent.class));
             case "ShipmentStatusChanged" -> onShipmentStatusChanged(read(envelope, ShipmentStatusChangedEvent.class));
+            // 반품 (#752): ReturnApproved · ReturnRejected는 칸이 같아 record 하나로 읽는다
+            case "ReturnRequested" -> onReturnRequested(read(envelope, ReturnRequestedEvent.class));
+            case "ReturnApproved" -> onReturnApproved(read(envelope, ReturnDecidedEvent.class));
+            case "ReturnRejected" -> onReturnRejected(read(envelope, ReturnDecidedEvent.class));
+            case "OrderItemReturned" -> onOrderItemReturned(read(envelope, OrderItemReturnedEvent.class));
+            default -> skip(envelope);
+        }
+    }
+
+    // 정산 (#752). 이 토픽을 구독하지 않아 정산 알림이 나가지 않았다
+    @KafkaListener(topics = KafkaTopics.SETTLEMENT_EVENTS)
+    public void onSettlementEvent(EventEnvelope envelope) {
+        switch (envelope.eventType()) {
+            case "SettlementCompleted" -> onSettlementCompleted(read(envelope, SettlementCompletedEvent.class));
             default -> skip(envelope);
         }
     }
@@ -155,6 +177,46 @@ public class NotificationEventListener {
     public void onOrderItemCancelled(OrderItemCancelledEvent event) {
         notificationService.create(event.sellerId(), NotificationType.SELLER_ORDER_ITEM_CANCELLED, null,
                 event.sellerOrderId(), event.productName(), "ORDER_ITEM_CANCELLED:SELLER:" + event.orderItemId());
+    }
+
+    // 반품 신청: 판매자에게. 상품 요약 칸에 반품 상품명을 둔다
+    public void onReturnRequested(ReturnRequestedEvent event) {
+        notificationService.create(event.sellerId(), NotificationType.SELLER_RETURN_REQUESTED, null,
+                event.sellerOrderId(), event.productName(), "RETURN_REQUESTED:" + event.returnRequestId());
+    }
+
+    // 반품 승인: 48시간 자동 승인만 판매자에게 알린다. 판매자가 직접 승인한 건 본인이 한 일이라 보내지 않는다
+    public void onReturnApproved(ReturnDecidedEvent event) {
+        if (event.decidedBy() != ReturnDecidedBy.AUTO) {
+            return;
+        }
+        notificationService.create(event.sellerId(), NotificationType.SELLER_RETURN_AUTO_APPROVED, null,
+                event.sellerOrderId(), event.productName(), "RETURN_AUTO_APPROVED:" + event.returnRequestId());
+    }
+
+    // 반품 거절: 구매자에게 (그 주문상품은 바로 구매 확정)
+    public void onReturnRejected(ReturnDecidedEvent event) {
+        notificationService.create(event.buyerId(), NotificationType.RETURN_REJECTED, event.orderId(),
+                event.sellerOrderId(), event.productName(), "RETURN_REJECTED:" + event.returnRequestId());
+    }
+
+    // 반품 완료(환불 확정): 구매자에게
+    public void onOrderItemReturned(OrderItemReturnedEvent event) {
+        notificationService.create(event.buyerId(), NotificationType.RETURN_REFUNDED, event.orderId(),
+                event.sellerOrderId(), event.productName(), "RETURN_REFUNDED:" + event.returnRequestId());
+    }
+
+    // 정산 지급 완료: 판매자에게 1번. 정산금이 음수면 잔액에서 판매자 부담금을 회수한 것이라 회수 알림으로
+    public void onSettlementCompleted(SettlementCompletedEvent event) {
+        boolean collected = event.payoutAmount().signum() < 0;
+        NotificationType type = collected ? NotificationType.SETTLEMENT_COLLECTED : NotificationType.SETTLEMENT_COMPLETED;
+        String message = type.getMessage().formatted(won(event.payoutAmount().abs()));
+        notificationService.createWithMessage(event.sellerId(), type, message, event.sellerOrderId(),
+                event.itemSummary(), "SETTLEMENT_COMPLETED:" + event.settlementId());
+    }
+
+    private static String won(BigDecimal amount) {
+        return NumberFormat.getIntegerInstance(Locale.KOREA).format(amount);
     }
 
     // 검수 통과 · 반려: 판매자에게. 다시 검수하면 reviewVersion이 달라 새 알림이 된다
