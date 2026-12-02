@@ -1,7 +1,7 @@
 # Kafka 토픽 · 이벤트 표
 
 > 언제 읽나: 어떤 이벤트를 누가 발행 · 구독하는지 정확히 찾을 때
-> 상태: ✅ 확정 · 마지막 수정 2026-12-02 · 관련: Miro 9 · 10, 노션 기획안 「Kafka 이벤트」, 노션 「정책 정리」 3.10 · 8.7
+> 상태: ✅ 확정 · 마지막 수정 2026-12-03 · 관련: Miro 9 · 10, 노션 기획안 「Kafka 이벤트」, 노션 「정책 정리」 3.10 · 8.7
 
 ## 토픽 목록
 
@@ -35,8 +35,8 @@
 | `market.events.v1` | `PurchaseConfirmed` (판매자 주문이 끝나고 구매 확정 상품이 있으면, 수동, 자동 확정, 반품 거절 모두) | settlement · notification | 정산 생성(배송비 포함, 판매자 부담금 차감), 구매 확정 알림 |
 | `market.events.v1` | `SellerOrderReturned` (판매자 주문이 끝났는데 전부 반품) | settlement | 판매액 0, 정산금 = −판매자 부담금인 정산 생성 (부담금 0이면 정산금 0, #432) |
 | `market.events.v1` | `OrderItemAutoConfirmed` (주문상품 단위) | notification | 자동 구매 확정 알림 (정산은 받지 않음) |
-| `market.events.v1` | `ReturnRequested` · `ReturnApproved`(자동 승인 포함) · `ReturnRejected` · `OrderItemReturned`(반품 환불 뒤) | notification | 반품 신청 · 자동 승인 · 거절 · 환불 완료 알림 |
-| `market.events.v1` | `ShipmentStatusChanged` | notification | 가는 길 배송의 상태 알림. 반품 배송은 발행하지 않음 (반품 알림은 반품 이벤트로) |
+| `market.events.v1` | `ReturnRequested` · `ReturnApproved`(자동 승인 포함) · `ReturnRejected` · `ReturnPickedUp` · `OrderItemReturned`(반품 환불 뒤) | notification | 반품 신청 · 자동 승인 · 거절 · 반품 수거 · 환불 완료 알림 |
+| `market.events.v1` | `ShipmentStatusChanged` | notification | 가는 길 배송의 상태 알림. 반품 배송은 발행하지 않음 (반품 알림은 반품 이벤트로, 반품 배송 수거는 `ReturnPickedUp`) |
 | `market.order-paid.v1` | 판매 완료 (`orderId`) | product | 이 주문이 잡은 `PAYMENT_PENDING` 상품만 `SOLD_OUT`. 0건이면 정상(로그만, DLT 아님) |
 | `market.order-expired.v1` · `market.order-failed.v1` | 결제 전 예약 해제 (`orderId`) | product | `PAYMENT_PENDING` → `ACTIVE`, `product_reservation`을 `RELEASED`로 (0건이어도). 만료 · 결제 확정 실패(예약 응답 타임아웃 · 지갑 없음 등) 때만, 결제 결과를 모르는 동안은 발행 안 함 |
 | `market.order-item-cancelled.v1` | 판매 재개 (`orderId` · `orderItemId` · `productId` · `reason`: `BUYER` · `SELLER` · `AUTO`) | product | 환불 성공 뒤 발행. `BUYER`면 `ACTIVE`, `SELLER` · `AUTO`면 `ACTIVE` + 숨김. 주문 전체 취소도 주문상품마다 |
@@ -71,6 +71,7 @@
 | `ReturnRequested` | `returnRequestId`, `orderItemId`, `orderId`, `sellerOrderId`, `buyerId`, `sellerId` (숫자), `productName` (문자열), `reason` (`DAMAGED`, `NOT_AS_DESCRIBED`, `OTHER`), `requestedAt` (시각) | 구매자 반품 신청 (#382). 주문상품당 1건. 직접 작성 내용은 싣지 않음 |
 | `ReturnApproved` | `returnRequestId`, `orderItemId`, `orderId`, `sellerOrderId`, `buyerId`, `sellerId` (숫자), `productName` (문자열), `decidedBy` (`SELLER`, `AUTO`), `decidedAt` (시각) | 반품 승인 (#383). 판매자 승인이면 `SELLER`, 48시간 자동 승인이면 `AUTO`. 반품 신청당 1건, 409나 건너뛴 자동 승인은 발행 안 함 |
 | `ReturnRejected` | `ReturnApproved`와 같은 칸 (`decidedBy`는 `SELLER`) | 판매자 반품 거절 (#383). 그 주문상품은 바로 구매 확정 |
+| `ReturnPickedUp` | `shipmentId` · `orderId` · `sellerOrderId` · `sellerId` (숫자), `itemSummary` (문자열), `pickedUpAt` (시각) | 반품 배송 수거 (#773). 택배사 수거 웹훅을 반영한 트랜잭션에서 반품 배송당 1건(반품 배송은 주문상품마다 하나). `itemSummary`는 반품 배송의 상품 요약(반품한 상품명). 판매자 알림용이라 `buyerId`는 싣지 않음 |
 | `OrderItemReturned` | `returnRequestId`, `orderItemId`, `orderId`, `sellerOrderId`, `buyerId`, `sellerId` (숫자), `productName` (문자열), `refundAmount` (금액), `returnedAt` (시각) | 반품 완료 (#384). 반품 환불이 확정된 트랜잭션에서 주문상품당 1건. `refundAmount`는 이 주문상품으로 구매자에게 환불한 상품 금액 (배송비 제외). product용 판매 재개(`market.order-item-returned.v1`)와 이름은 같고 토픽이 다름 |
 
 시각 칸은 market 서버 시간(서울)의 `LocalDateTime`입니다.

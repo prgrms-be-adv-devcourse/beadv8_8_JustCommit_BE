@@ -129,17 +129,19 @@ class ShipmentReturnIntegrationTest {
     }
 
     @Test
-    @DisplayName("반품 배송은 예약 · 수거 · 배송 완료 웹훅 뒤에도 ShipmentStatusChanged Outbox 행이 없다")
+    @DisplayName("반품 배송은 예약 · 수거 · 배송 완료 웹훅 뒤에도 ShipmentStatusChanged Outbox 행이 없고, 수거 때 ReturnPickedUp 1행만 남는다")
     void returnShipmentPublishesNoStatusChanged() {
         Long shipmentId = shipmentService.createReturnShipment(SELLER_ORDER_ID, "몬스테라");
         shipmentService.bookReadyShipments();
         String courierOrderNo = shipmentRepository.findById(shipmentId).orElseThrow().getCourierOrderNo();
 
         webhookService.receive(webhook(courierOrderNo, "PICKED_UP", "2026-11-20T11:00:00+09:00"));
+        webhookService.receive(webhook(courierOrderNo, "PICKED_UP", "2026-11-20T11:00:00+09:00")); // 같은 웹훅 재전송
         webhookService.receive(webhook(courierOrderNo, "DELIVERED", "2026-11-21T11:00:00+09:00"));
 
         assertThat(shipmentRepository.findById(shipmentId).orElseThrow().getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
         assertThat(statusChangedRows()).isZero();
+        assertThat(outboxRows("ReturnPickedUp")).isEqualTo(1); // 판매자 반품 수거 알림 (#773)
     }
 
     @Test
@@ -153,6 +155,7 @@ class ShipmentReturnIntegrationTest {
         webhookService.receive(webhook(courierOrderNo, "PICKED_UP", "2026-11-20T11:00:00+09:00"));
 
         assertThat(statusChangedRows()).isEqualTo(2); // BOOKED, PICKED_UP
+        assertThat(outboxRows("ReturnPickedUp")).isZero();
     }
 
     private CourierWebhookRequest webhook(String courierOrderNo, String status, String occurredAt) {
@@ -161,7 +164,11 @@ class ShipmentReturnIntegrationTest {
     }
 
     private Integer statusChangedRows() {
+        return outboxRows("ShipmentStatusChanged");
+    }
+
+    private Integer outboxRows(String eventType) {
         return jdbcTemplate.queryForObject(
-                "select count(*) from outbox_event where event_type = 'ShipmentStatusChanged'", Integer.class);
+                "select count(*) from outbox_event where event_type = ?", Integer.class, eventType);
     }
 }

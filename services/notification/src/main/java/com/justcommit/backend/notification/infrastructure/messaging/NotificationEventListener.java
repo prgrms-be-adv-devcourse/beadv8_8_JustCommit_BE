@@ -13,6 +13,7 @@ import com.justcommit.backend.notification.infrastructure.messaging.event.Produc
 import com.justcommit.backend.notification.infrastructure.messaging.event.PurchaseConfirmedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedBy;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnPickedUpEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnRequestedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SellerOrderAcceptedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SellerOrderCancelledEvent;
@@ -62,6 +63,8 @@ public class NotificationEventListener {
             case "ReturnApproved" -> onReturnApproved(read(envelope, ReturnDecidedEvent.class));
             case "ReturnRejected" -> onReturnRejected(read(envelope, ReturnDecidedEvent.class));
             case "OrderItemReturned" -> onOrderItemReturned(read(envelope, OrderItemReturnedEvent.class));
+            // 반품 배송 수거 (#773). 반품 배송은 ShipmentStatusChanged가 오지 않는다
+            case "ReturnPickedUp" -> onReturnPickedUp(read(envelope, ReturnPickedUpEvent.class));
             default -> skip(envelope);
         }
     }
@@ -193,6 +196,12 @@ public class NotificationEventListener {
         }
         notificationService.create(event.sellerId(), NotificationType.SELLER_RETURN_AUTO_APPROVED, null,
                 event.sellerOrderId(), event.productName(), "RETURN_AUTO_APPROVED:" + event.returnRequestId());
+    }
+
+    // 반품 배송 수거: 판매자에게 반품 배송당 1번 (#773). 상품 요약 칸에 반품 상품명을 둔다
+    public void onReturnPickedUp(ReturnPickedUpEvent event) {
+        notificationService.create(event.sellerId(), NotificationType.SELLER_RETURN_PICKED_UP, null,
+                event.sellerOrderId(), event.itemSummary(), "RETURN_PICKED_UP:" + event.shipmentId());
     }
 
     // 반품 거절: 구매자에게 (그 주문상품은 바로 구매 확정)

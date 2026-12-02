@@ -124,6 +124,25 @@ class NotificationKafkaIntegrationTest {
     }
 
     @Test
+    @DisplayName("market.events.v1의 ReturnPickedUp을 받으면 판매자에게 반품 수거 알림이 생긴다 (#773)")
+    void createsReturnPickedUpNotification() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("shipmentId", 5901L);
+        payload.put("orderId", 1L);
+        payload.put("sellerOrderId", 5901L);
+        payload.put("sellerId", SELLER);
+        payload.put("itemSummary", "몬스테라");
+        payload.put("pickedUpAt", "2026-12-03T10:00:00");
+        kafkaTemplate.send(KafkaTopics.MARKET_EVENTS, "5901", envelope("ReturnPickedUp", "5901", payload));
+
+        Notification notification = await("RETURN_PICKED_UP:5901");
+        assertThat(notification.getMemberId()).isEqualTo(SELLER);
+        assertThat(notification.getType()).isEqualTo(NotificationType.SELLER_RETURN_PICKED_UP);
+        assertThat(notification.getSellerOrderId()).isEqualTo(5901L);
+        assertThat(notification.getItemSummary()).isEqualTo("몬스테라");
+    }
+
+    @Test
     @DisplayName("[S-H02] 같은 배송 이벤트를 두 번 받아도 구매자 · 판매자 알림은 한 건씩이다")
     void sameEventTwiceCreatesOnce() {
         String event = envelope("ShipmentStatusChanged", "5201", shipmentPayload(5201L));

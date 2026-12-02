@@ -23,6 +23,8 @@ public enum NotificationType {
     PRODUCT_ADMIN_HIDDEN("운영 정책에 따라 관리자가 상품을 숨겼어요. 구매자에게 보이지 않아요."),
     SELLER_RETURN_REQUESTED("구매자가 반품을 신청했어요. 48시간 안에 승인하거나 거절해 주세요."),
     SELLER_RETURN_AUTO_APPROVED("48시간 안에 응답하지 않아 반품이 자동 승인됐어요."),
+    // 반품 배송 수거 (#773)
+    SELLER_RETURN_PICKED_UP("반품 상품 수거가 완료됐어요. 곧 판매자님께 배송돼요."),
     // 정산 (#752). %s = 금액 (천 단위 쉼표). 정산금이 음수면 회수 알림으로 금액은 절댓값
     SETTLEMENT_COMPLETED("정산이 완료돼 %s원이 지급됐어요."),
     SETTLEMENT_COLLECTED("정산이 완료돼 판매자 부담금 %s원을 회수했어요."),
