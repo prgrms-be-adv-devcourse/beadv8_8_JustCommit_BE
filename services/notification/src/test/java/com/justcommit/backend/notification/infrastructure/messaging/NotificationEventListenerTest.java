@@ -87,7 +87,6 @@ class NotificationEventListenerTest {
         listener.onShipmentStatusChanged(shipmentEvent("CANCELLED"));
 
         verify(notificationService, never()).create(any(), any(), any(), anyString());
-        verify(notificationService, never()).create(any(), any(), any(), any(), anyString());
         verify(notificationService, never()).create(any(), any(), any(), any(), any(), anyString());
     }
 
@@ -97,26 +96,27 @@ class NotificationEventListenerTest {
         listener.onPurchaseConfirmed(new PurchaseConfirmedEvent(SELLER_ORDER_ID, SELLER, new BigDecimal("10000"),
                 LocalDateTime.of(2026, 10, 16, 12, 0), "몬스테라"));
 
-        verify(notificationService).create(SELLER, NotificationType.PURCHASE_CONFIRMED, SELLER_ORDER_ID,
-                "PURCHASE_CONFIRMED:7");
+        verify(notificationService).create(SELLER, NotificationType.PURCHASE_CONFIRMED, null, SELLER_ORDER_ID,
+                "몬스테라", "PURCHASE_CONFIRMED:7");
     }
 
     @Test
     void notifiesSellerOnPaidOrder() {
-        listener.onSellerOrderPaid(new SellerOrderPaidEvent(SELLER_ORDER_ID, SELLER, BUYER, LocalDateTime.now()));
+        listener.onSellerOrderPaid(new SellerOrderPaidEvent(SELLER_ORDER_ID, SELLER, BUYER, LocalDateTime.now(),
+                ITEM_SUMMARY));
 
-        verify(notificationService).create(SELLER, NotificationType.SELLER_ORDER_PAID, SELLER_ORDER_ID,
-                "SELLER_ORDER_PAID:7");
+        verify(notificationService).create(SELLER, NotificationType.SELLER_ORDER_PAID, null, SELLER_ORDER_ID,
+                ITEM_SUMMARY, "SELLER_ORDER_PAID:7");
     }
 
     @Test
     @DisplayName("[S-I01] 구매자 취소는 판매자에게만 알린다")
     void notifiesOnlySellerOnCancellationByBuyer() {
         listener.onSellerOrderCancelled(new SellerOrderCancelledEvent(
-                ORDER_ID, SELLER_ORDER_ID, SELLER, BUYER, LocalDateTime.now()));
+                ORDER_ID, SELLER_ORDER_ID, SELLER, BUYER, LocalDateTime.now(), ITEM_SUMMARY));
 
-        verify(notificationService).create(SELLER, NotificationType.SELLER_ORDER_CANCELLED,
-                SELLER_ORDER_ID, "SELLER_ORDER_CANCELLED:SELLER:7");
+        verify(notificationService).create(SELLER, NotificationType.SELLER_ORDER_CANCELLED, null,
+                SELLER_ORDER_ID, ITEM_SUMMARY, "SELLER_ORDER_CANCELLED:SELLER:7");
         verifyNoMoreInteractions(notificationService); // 취소한 구매자 본인에게는 알리지 않음
     }
 
@@ -128,7 +128,7 @@ class NotificationEventListenerTest {
         listener.onSellerOrderRejected(rejectedEvent(reason));
 
         verify(notificationService).create(BUYER, NotificationType.SELLER_ORDER_REJECTED,
-                ORDER_ID, SELLER_ORDER_ID, "SELLER_ORDER_REJECTED:BUYER:7");
+                ORDER_ID, SELLER_ORDER_ID, ITEM_SUMMARY, "SELLER_ORDER_REJECTED:BUYER:7");
         verifyNoMoreInteractions(notificationService);
     }
 
@@ -138,9 +138,9 @@ class NotificationEventListenerTest {
         listener.onSellerOrderRejected(rejectedEvent(SellerOrderRejectReason.AUTO));
 
         verify(notificationService).create(BUYER, NotificationType.SELLER_ORDER_AUTO_CANCELLED,
-                ORDER_ID, SELLER_ORDER_ID, "SELLER_ORDER_REJECTED:BUYER:7");
-        verify(notificationService).create(SELLER, NotificationType.SELLER_ORDER_AUTO_REJECTED,
-                SELLER_ORDER_ID, "SELLER_ORDER_REJECTED:SELLER:7");
+                ORDER_ID, SELLER_ORDER_ID, ITEM_SUMMARY, "SELLER_ORDER_REJECTED:BUYER:7");
+        verify(notificationService).create(SELLER, NotificationType.SELLER_ORDER_AUTO_REJECTED, null,
+                SELLER_ORDER_ID, ITEM_SUMMARY, "SELLER_ORDER_REJECTED:SELLER:7");
         verifyNoMoreInteractions(notificationService);
     }
 
@@ -152,19 +152,20 @@ class NotificationEventListenerTest {
     @DisplayName("수락은 구매자에게 1건만 알리고, 일부 거절이면 일부 거절 알림으로 보낸다")
     void notifiesBuyerOnAcceptance(int rejectedItemCount, NotificationType type) {
         listener.onSellerOrderAccepted(new SellerOrderAcceptedEvent(ORDER_ID, SELLER_ORDER_ID, SELLER, BUYER,
-                rejectedItemCount, LocalDateTime.now()));
+                rejectedItemCount, LocalDateTime.now(), ITEM_SUMMARY));
 
-        verify(notificationService).create(BUYER, type, ORDER_ID, SELLER_ORDER_ID, "SELLER_ORDER_ACCEPTED:7");
+        verify(notificationService).create(BUYER, type, ORDER_ID, SELLER_ORDER_ID, ITEM_SUMMARY,
+                "SELLER_ORDER_ACCEPTED:7");
         verifyNoMoreInteractions(notificationService);
     }
 
     @Test
     void notifiesBuyerForEachAutomaticallyConfirmedItem() {
         listener.onOrderItemAutoConfirmed(new OrderItemAutoConfirmedEvent(11L, ORDER_ID, SELLER_ORDER_ID, BUYER,
-                LocalDateTime.now()));
+                LocalDateTime.now(), "몬스테라"));
 
         verify(notificationService).create(BUYER, NotificationType.ORDER_ITEM_AUTO_CONFIRMED,
-                ORDER_ID, SELLER_ORDER_ID, "ORDER_ITEM_AUTO_CONFIRMED:11");
+                ORDER_ID, SELLER_ORDER_ID, "몬스테라", "ORDER_ITEM_AUTO_CONFIRMED:11");
     }
 
     @Test
@@ -289,7 +290,8 @@ class NotificationEventListenerTest {
     }
 
     private SellerOrderRejectedEvent rejectedEvent(SellerOrderRejectReason reason) {
-        return new SellerOrderRejectedEvent(ORDER_ID, SELLER_ORDER_ID, SELLER, BUYER, reason, LocalDateTime.now());
+        return new SellerOrderRejectedEvent(ORDER_ID, SELLER_ORDER_ID, SELLER, BUYER, reason, LocalDateTime.now(),
+                ITEM_SUMMARY);
     }
 
     private ShipmentStatusChangedEvent shipmentEvent(String status) {

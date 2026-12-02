@@ -147,13 +147,19 @@ public class SellerOrderDecisionTransactions {
         SellerOrder sellerOrder = locked.sellerOrder();
         sellerOrderEventPublisher.publishAfterCommit(new SellerOrderAcceptedEvent(locked.order().getId(),
                 sellerOrder.getId(), sellerOrder.getSellerId(), locked.order().getBuyerId(), rejectedItemCount,
-                acceptedAt));
+                acceptedAt, OrdersItem.summaryOf(sellerOrder.getItems().stream()
+                        .filter(item -> item.getStatus() == OrderItemStatus.NORMAL).toList())));
     }
 
+    // 거절된 상품 = 판매자 · 자동 거절로 취소 흐름에 들어간 주문상품 (구매자가 먼저 취소한 상품은 빼고)
     private void publishRejected(Orders order, SellerOrder sellerOrder, SellerOrderRejectReason reason,
                                  LocalDateTime rejectedAt) {
+        List<OrdersItem> rejected = sellerOrder.getItems().stream()
+                .filter(item -> item.isInCancellation()
+                        && item.cancelReasonOrBuyer() != OrderItemCancelled.CancelReason.BUYER)
+                .toList();
         sellerOrderEventPublisher.publishAfterCommit(new SellerOrderRejectedEvent(order.getId(), sellerOrder.getId(),
-                sellerOrder.getSellerId(), order.getBuyerId(), reason, rejectedAt));
+                sellerOrder.getSellerId(), order.getBuyerId(), reason, rejectedAt, OrdersItem.summaryOf(rejected)));
     }
 
     // 수락된(일반) 주문상품만 담는다. 구매자가 수락 전에 취소한 상품, 거절한 상품은 빠진다

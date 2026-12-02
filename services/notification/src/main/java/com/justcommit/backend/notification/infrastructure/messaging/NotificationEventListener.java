@@ -129,13 +129,13 @@ public class NotificationEventListener {
     }
 
     public void onPurchaseConfirmed(PurchaseConfirmedEvent event) {
-        notificationService.create(event.sellerId(), NotificationType.PURCHASE_CONFIRMED, event.sellerOrderId(),
-                "PURCHASE_CONFIRMED:" + event.sellerOrderId());
+        notificationService.create(event.sellerId(), NotificationType.PURCHASE_CONFIRMED, null, event.sellerOrderId(),
+                event.itemSummary(), "PURCHASE_CONFIRMED:" + event.sellerOrderId());
     }
 
     public void onSellerOrderPaid(SellerOrderPaidEvent event) {
-        notificationService.create(event.sellerId(), NotificationType.SELLER_ORDER_PAID, event.sellerOrderId(),
-                "SELLER_ORDER_PAID:" + event.sellerOrderId());
+        notificationService.create(event.sellerId(), NotificationType.SELLER_ORDER_PAID, null, event.sellerOrderId(),
+                event.itemSummary(), "SELLER_ORDER_PAID:" + event.sellerOrderId());
     }
 
     // 수락: 구매자에게 1건. 일부 상품을 거절했으면 수락 알림 대신 일부 거절 알림 1건으로 보낸다
@@ -143,14 +143,14 @@ public class NotificationEventListener {
         NotificationType type = event.rejectedItemCount() > 0
                 ? NotificationType.SELLER_ORDER_PARTLY_ACCEPTED
                 : NotificationType.SELLER_ORDER_ACCEPTED;
-        notificationService.create(event.buyerId(), type, event.orderId(), event.sellerOrderId(),
+        notificationService.create(event.buyerId(), type, event.orderId(), event.sellerOrderId(), event.itemSummary(),
                 "SELLER_ORDER_ACCEPTED:" + event.sellerOrderId());
     }
 
     // 구매자 본인이 취소한 것이라 판매자에게만 알린다 (본인이 한 일은 알리지 않음)
     public void onSellerOrderCancelled(SellerOrderCancelledEvent event) {
-        notificationService.create(event.sellerId(), NotificationType.SELLER_ORDER_CANCELLED,
-                event.sellerOrderId(), "SELLER_ORDER_CANCELLED:SELLER:" + event.sellerOrderId());
+        notificationService.create(event.sellerId(), NotificationType.SELLER_ORDER_CANCELLED, null,
+                event.sellerOrderId(), event.itemSummary(), "SELLER_ORDER_CANCELLED:SELLER:" + event.sellerOrderId());
     }
 
     // 전부 거절: 직접 거절이면 구매자에게만, 24시간 자동 거절이면 구매자(자동 취소)와 판매자(자동 거절)에게
@@ -159,18 +159,19 @@ public class NotificationEventListener {
         String buyerKey = "SELLER_ORDER_REJECTED:BUYER:" + event.sellerOrderId();
         if (event.reason() == SellerOrderRejectReason.AUTO) {
             notificationService.create(event.buyerId(), NotificationType.SELLER_ORDER_AUTO_CANCELLED,
-                    event.orderId(), event.sellerOrderId(), buyerKey);
-            notificationService.create(event.sellerId(), NotificationType.SELLER_ORDER_AUTO_REJECTED,
-                    event.sellerOrderId(), "SELLER_ORDER_REJECTED:SELLER:" + event.sellerOrderId());
+                    event.orderId(), event.sellerOrderId(), event.itemSummary(), buyerKey);
+            notificationService.create(event.sellerId(), NotificationType.SELLER_ORDER_AUTO_REJECTED, null,
+                    event.sellerOrderId(), event.itemSummary(), "SELLER_ORDER_REJECTED:SELLER:" + event.sellerOrderId());
             return;
         }
         notificationService.create(event.buyerId(), NotificationType.SELLER_ORDER_REJECTED,
-                event.orderId(), event.sellerOrderId(), buyerKey);
+                event.orderId(), event.sellerOrderId(), event.itemSummary(), buyerKey);
     }
 
     public void onOrderItemAutoConfirmed(OrderItemAutoConfirmedEvent event) {
         notificationService.create(event.buyerId(), NotificationType.ORDER_ITEM_AUTO_CONFIRMED,
-                event.orderId(), event.sellerOrderId(), "ORDER_ITEM_AUTO_CONFIRMED:" + event.orderItemId());
+                event.orderId(), event.sellerOrderId(), event.productName(),
+                "ORDER_ITEM_AUTO_CONFIRMED:" + event.orderItemId());
     }
 
     // 구매자가 상품 일부만 취소: 판매자에게만 알린다. 상품 요약 칸에 취소된 상품명을 둔다

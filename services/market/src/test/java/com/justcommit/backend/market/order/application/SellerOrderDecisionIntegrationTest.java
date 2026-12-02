@@ -513,7 +513,7 @@ class SellerOrderDecisionIntegrationTest {
 
         assertThat(acceptedEvents(fixture)).singleElement().satisfies(event -> {
             assertThat(event).isEqualTo(new SellerOrderAcceptedEvent(fixture.orderId(), fixture.sellerOrderId(),
-                    SELLER_ID, BUYER_ID, 0, event.acceptedAt()));
+                    SELLER_ID, BUYER_ID, 0, event.acceptedAt(), "식물0 외 1건"));
             assertThat(event.acceptedAt()).isNotNull();
         });
         assertThat(rejectedEvents(fixture)).isEmpty();
@@ -529,7 +529,8 @@ class SellerOrderDecisionIntegrationTest {
 
         assertThat(item(fixture.itemIds().getFirst())).containsEntry("status", "CANCELLED");
         assertThat(acceptedEvents(fixture)).singleElement().isEqualTo(new SellerOrderAcceptedEvent(fixture.orderId(),
-                fixture.sellerOrderId(), SELLER_ID, BUYER_ID, 1, acceptedEvents(fixture).getFirst().acceptedAt()));
+                fixture.sellerOrderId(), SELLER_ID, BUYER_ID, 1, acceptedEvents(fixture).getFirst().acceptedAt(),
+                "식물1 외 1건")); // 상품 요약은 수락된 상품만
         assertThat(rejectedEvents(fixture)).isEmpty();
     }
 
@@ -542,7 +543,7 @@ class SellerOrderDecisionIntegrationTest {
         reject(fixture, fixture.itemIds());
 
         assertThat(itemStatuses(fixture)).containsOnly("CANCELLED");
-        assertRejectedOnce(fixture, SellerOrderRejectReason.SELLER);
+        assertRejectedOnce(fixture, SellerOrderRejectReason.SELLER, "식물0 외 1건");
         assertThat(acceptedEvents(fixture)).isEmpty();
         verify(sellerOrderEventPublisher, never()).publishAfterCommit(any(SellerOrderCancelledEvent.class));
         verify(sellerOrderEventPublisher, never()).publishAfterCommit(any(OrderItemCancelledEvent.class));
@@ -558,7 +559,7 @@ class SellerOrderDecisionIntegrationTest {
         reject(fixture, fixture.itemIds().subList(1, 3));
 
         assertThat(itemStatuses(fixture)).containsOnly("CANCELLED");
-        assertRejectedOnce(fixture, SellerOrderRejectReason.SELLER);
+        assertRejectedOnce(fixture, SellerOrderRejectReason.SELLER, "식물1 외 1건"); // 구매자가 먼저 취소한 식물0은 빠짐
         assertThat(acceptedEvents(fixture)).isEmpty();
         verify(sellerOrderEventPublisher, never()).publishAfterCommit(any(SellerOrderCancelledEvent.class));
     }
@@ -575,7 +576,7 @@ class SellerOrderDecisionIntegrationTest {
         assertThat(decisions.autoReject(fixture.sellerOrderId())).isEmpty(); // 이미 처리된 건을 직접 다시 불러도 빈 목록
 
         assertThat(itemStatuses(fixture)).containsOnly("CANCELLED");
-        assertRejectedOnce(fixture, SellerOrderRejectReason.AUTO);
+        assertRejectedOnce(fixture, SellerOrderRejectReason.AUTO, "식물0 외 1건");
         assertThat(acceptedEvents(fixture)).isEmpty();
     }
 
@@ -606,7 +607,7 @@ class SellerOrderDecisionIntegrationTest {
         assertNotAcceptable(() -> decisions.accept(SELLER_ID, fixture.sellerOrderId()));
         assertNotAcceptable(() -> decisions.reject(SELLER_ID, fixture.sellerOrderId(), fixture.itemIds()));
 
-        assertRejectedOnce(fixture, SellerOrderRejectReason.AUTO);
+        assertRejectedOnce(fixture, SellerOrderRejectReason.AUTO, "식물0");
         assertThat(acceptedEvents(fixture)).isEmpty();
     }
 
@@ -682,10 +683,10 @@ class SellerOrderDecisionIntegrationTest {
         }
     }
 
-    private void assertRejectedOnce(Fixture fixture, SellerOrderRejectReason reason) {
+    private void assertRejectedOnce(Fixture fixture, SellerOrderRejectReason reason, String itemSummary) {
         assertThat(rejectedEvents(fixture)).singleElement().satisfies(event -> {
             assertThat(event).isEqualTo(new SellerOrderRejectedEvent(fixture.orderId(), fixture.sellerOrderId(),
-                    SELLER_ID, BUYER_ID, reason, event.rejectedAt()));
+                    SELLER_ID, BUYER_ID, reason, event.rejectedAt(), itemSummary));
             assertThat(event.rejectedAt()).isNotNull();
         });
     }

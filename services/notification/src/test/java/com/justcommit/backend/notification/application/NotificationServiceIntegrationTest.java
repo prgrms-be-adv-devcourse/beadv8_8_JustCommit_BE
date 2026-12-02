@@ -4,8 +4,6 @@ import com.justcommit.backend.notification.config.JpaAuditingConfig;
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.common.security.AuthMember;
 import com.justcommit.backend.notification.domain.RecipientRole;
-import com.justcommit.backend.notification.client.market.ShipmentQuery;
-import com.justcommit.backend.notification.client.market.ShipmentResult;
 import com.justcommit.backend.notification.domain.NotificationType;
 import com.justcommit.backend.notification.infrastructure.repository.NotificationRepository;
 import com.justcommit.backend.notification.infrastructure.sse.NotificationSseRegistry;
@@ -31,7 +29,6 @@ import com.justcommit.backend.common.testcontainers.SharedPostgres;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.times;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
@@ -59,7 +56,6 @@ class NotificationServiceIntegrationTest {
     }
 
     @MockitoBean NotificationSseRegistry sseRegistry;
-    @MockitoBean ShipmentQuery shipmentQuery;
 
     @Autowired NotificationService notificationService;
     @Autowired NotificationRepository notificationRepository;
@@ -276,7 +272,7 @@ class NotificationServiceIntegrationTest {
     @Test
     @DisplayName("구매자 알림은 주문 id를 함께 저장해 응답에 내려준다")
     void returnsOrderId() {
-        notificationService.create(BUYER, NotificationType.SHIPMENT_DELIVERED, 9L, 7L, "SHIPMENT:1:DELIVERED");
+        notificationService.create(BUYER, NotificationType.SHIPMENT_DELIVERED, 9L, 7L, null, "SHIPMENT:1:DELIVERED");
 
         var list = notificationService.list(member(BUYER), null, latestFirst());
 
@@ -285,46 +281,13 @@ class NotificationServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("배송 이벤트로 받은 상품 요약은 조회 없이 그대로 저장한다")
+    @DisplayName("이벤트로 받은 상품 요약은 조회 없이 그대로 저장한다 (ADR 0038)")
     void storesGivenItemSummary() {
         notificationService.create(BUYER, NotificationType.SHIPMENT_DELIVERED, 9L, 7L, "몬스테라 외 1건",
                 "SHIPMENT:1:DELIVERED");
 
         assertThat(notificationService.list(member(BUYER), null, latestFirst()).content().getFirst().itemSummary())
                 .isEqualTo("몬스테라 외 1건");
-        verify(shipmentQuery, never()).findBySellerOrderId(anyLong());
-    }
-
-    @Test
-    @DisplayName("주문 이벤트 알림은 판매자 주문의 배송에서 상품 요약을 가져온다")
-    void looksUpItemSummaryFromShipment() {
-        when(shipmentQuery.findBySellerOrderId(7L)).thenReturn(new ShipmentResult(30L, "READY", null, null,
-                null, null, null, "해바라기 외 1건"));
-
-        notificationService.create(SELLER, NotificationType.SELLER_ORDER_PAID, 7L, "SELLER_ORDER_PAID:7");
-
-        assertThat(notificationService.list(member(SELLER), null, latestFirst()).content().getFirst().itemSummary())
-                .isEqualTo("해바라기 외 1건");
-    }
-
-    @Test
-    @DisplayName("상품 요약을 못 가져와도 알림은 만들고 상품 요약은 비워 둔다")
-    void createsWithoutItemSummaryWhenLookupFails() {
-        when(shipmentQuery.findBySellerOrderId(7L)).thenThrow(new IllegalStateException("조회 실패"));
-
-        notificationService.create(SELLER, NotificationType.SELLER_ORDER_PAID, 7L, "SELLER_ORDER_PAID:7");
-
-        assertThat(notificationService.list(member(SELLER), null, latestFirst()).content())
-                .singleElement().satisfies(n -> assertThat(n.itemSummary()).isNull());
-    }
-
-    @Test
-    @DisplayName("[S-H02] 중복 이벤트면 상품 요약도 조회하지 않는다")
-    void skipsLookupForDuplicate() {
-        notificationService.create(SELLER, NotificationType.SELLER_ORDER_PAID, 7L, "SELLER_ORDER_PAID:7");
-        notificationService.create(SELLER, NotificationType.SELLER_ORDER_PAID, 7L, "SELLER_ORDER_PAID:7");
-
-        verify(shipmentQuery, times(1)).findBySellerOrderId(7L);
     }
 
     private static AuthMember member(Long memberId) {

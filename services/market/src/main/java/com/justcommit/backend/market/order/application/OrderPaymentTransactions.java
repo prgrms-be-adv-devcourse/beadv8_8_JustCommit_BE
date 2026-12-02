@@ -1,7 +1,9 @@
 package com.justcommit.backend.market.order.application;
 
 import com.justcommit.backend.common.messaging.outbox.OutboxPublisher;
+import com.justcommit.backend.market.ItemSummary;
 import com.justcommit.backend.market.OrderItemStatus;
+import com.justcommit.backend.market.OrdersItemResult;
 import com.justcommit.backend.market.OrderQuery;
 import com.justcommit.backend.market.OrderResult;
 import com.justcommit.backend.market.OrderStatus;
@@ -257,7 +259,8 @@ public class OrderPaymentTransactions {
         OrderResult result = orderQuery.getOrder(orderId);
         for (SellerOrderResult sellerOrder : result.sellerOrders()) {
             sellerOrderEventPublisher.publishAfterCommit(new SellerOrderPaidEvent(
-                    sellerOrder.id(), sellerOrder.sellerId(), result.buyerId(), paidAt));
+                    sellerOrder.id(), sellerOrder.sellerId(), result.buyerId(), paidAt,
+                    ItemSummary.of(sellerOrder.items().stream().map(OrdersItemResult::productName).toList())));
         }
     }
 

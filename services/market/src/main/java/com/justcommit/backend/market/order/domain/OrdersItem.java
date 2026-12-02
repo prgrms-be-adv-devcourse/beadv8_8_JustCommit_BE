@@ -2,6 +2,7 @@ package com.justcommit.backend.market.order.domain;
 
 import com.justcommit.backend.market.common.entity.BaseTimeEntity;
 import com.justcommit.backend.common.exception.BusinessException;
+import com.justcommit.backend.market.ItemSummary;
 import com.justcommit.backend.market.OrderItemStatus;
 import com.justcommit.backend.market.order.event.OrderItemCancelled;
 import jakarta.persistence.*;
@@ -12,6 +13,7 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Entity
 @Table(name = "orders_item")
@@ -22,6 +24,11 @@ public class OrdersItem extends BaseTimeEntity {
     // 반품 기간: 가는 길 배송 완료 시각부터 이 시간 안에 반품을 신청할 수 있고, 지나면 자동 구매 확정한다 (#382).
     // 두 판정이 같은 값, 같은 경계를 쓰므로 한 시각에 둘 중 하나만 가능하다
     public static final Duration RETURN_PERIOD = Duration.ofDays(3);
+
+    // 주문상품 목록의 상품 요약 (첫 상품명 또는 「첫 상품명 외 N건」, 없으면 null)
+    public static String summaryOf(List<OrdersItem> items) {
+        return ItemSummary.of(items.stream().map(OrdersItem::getProductName).toList());
+    }
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "seller_order_id",  nullable = false)
