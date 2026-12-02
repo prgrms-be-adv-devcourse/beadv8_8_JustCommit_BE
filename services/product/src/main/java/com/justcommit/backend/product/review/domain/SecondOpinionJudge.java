@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-// 품종 불일치(SPECIES_MISMATCH) 2차 확인 (#704, docs/flows/image-review.md 「판정 규칙 실측」 · ADR 0034)
+// 품종 불일치(SPECIES_MISMATCH) 2차 확인 (#704, docs/flows/image-review.md 「판정 규칙 실측」 · ADR 0037)
 // Haiku가 판매자 품종과 다른 품종을 1순위로 낸 사진을 Pl@ntNet 후보로 다시 보고, 판매자 품종을 지지할 때만 통과
 // 1) Pl@ntNet 1순위의 속 = 판매자 품종의 속
 // 2) 판매자 품종의 속에 금지 종이 있으면(새우난초 · 아비스 · 호접란 등) Haiku 판정과 같은 기준을 더함:

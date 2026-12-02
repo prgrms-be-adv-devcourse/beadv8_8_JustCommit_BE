@@ -1,11 +1,11 @@
 # 사진 검수
 
 > 언제 읽나: 상품 사진 검수 코드를 고칠 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-29 · 관련: Miro 13-1, 노션 「정책 정리」 3.3 · 3.4 · 3.16
+> 상태: ✅ 확정 · 마지막 수정 2026-12-02 · 관련: Miro 13-1, 노션 「정책 정리」 3.3 · 3.4 · 3.16
 
 ## 흐름
 
-등록과 따로 **비동기**로 검수합니다 → [ADR 0012](../decisions/0012-review-moderation-haiku.md), 품종 불일치 2차 확인 [ADR 0034](../decisions/0034-review-species-mismatch-second-opinion.md)
+등록과 따로 **비동기**로 검수합니다 → [ADR 0012](../decisions/0012-review-moderation-haiku.md), 품종 불일치 2차 확인 [ADR 0037](../decisions/0037-review-species-mismatch-second-opinion.md)
 
 ```mermaid
 sequenceDiagram

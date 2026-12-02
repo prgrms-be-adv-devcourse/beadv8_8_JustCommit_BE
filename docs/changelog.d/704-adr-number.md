@@ -1,0 +1,1 @@
+- 2026-12-02 · decisions/0037 · flows/image-review.md · ADR 번호 중복 정리: 사진 검수 품종 불일치 2차 확인 ADR을 0034 → 0037로 (0034는 Grafana AI 요약이 먼저 씀) (#704)
