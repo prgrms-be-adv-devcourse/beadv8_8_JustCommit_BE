@@ -1,7 +1,7 @@
 # 외부 API 목록
 
 > 언제 읽나: 외부 API의 경로 · 담당 서비스를 찾을 때
-> 상태: ✅ 확정 · 마지막 수정 2026-12-02 · 관련: Miro 20 · 21 · 22, API 명세서(노션)
+> 상태: ✅ 확정 · 마지막 수정 2026-12-03 · 관련: Miro 20 · 21 · 22, API 명세서(노션)
 
 
 ## 서비스별 목록
@@ -163,6 +163,7 @@ Redis 키의 목적 부분은 소문자 하이픈(`signup` · `password-reset` �
 |---|---|---|---|
 | GET | `cart` | 장바구니 | 로그인 |
 | POST | `cart/items` | 담기 | 로그인 |
+| PATCH | `cart/items/prices` | 담은 가격 갱신 (#220): 본문 `items[{cartItemId, expectedPrice}]`(`expectedPrice`는 구매자가 화면에서 확인한 지금 가격). 고른 항목이 모두 구매할 수 있고 지금 상품 가격이 `expectedPrice`와 같을 때만 담은 가격을 지금 가격으로 바꾸고 장바구니 응답. 빈 목록, 양수가 아닌 `cartItemId`, 음수 가격 400 `INVALID_FIELD_ERROR`, `cartItemId` 중복 400 `BAD_REQUEST_DATA`, 장바구니나 항목이 없음 404 `RESOURCE_NOT_FOUND`, 구매할 수 없는 상품(판매 중이 아님, 내 상품) 409 `PRODUCT_UNAVAILABLE`, 그사이 가격이 또 바뀜 409 `PRICE_CHANGED` | 로그인 |
 | DELETE | `cart/items/{productId}` | 빼기 | 로그인 |
 | GET | `cart/recommendations` | 장바구니 추천 | 로그인 |
 | GET | `orders/shippingFees?zipcode&sellerIds` | 배송비 미리 계산 (주문서에서 배송지를 고를 때): 응답 `region`(`GENERAL` · `JEJU` · `REMOTE`) · `regionLabel`(일반 · 제주 · 도서산간) · `sellers[{sellerId, fee, baseFee, extraFee}]`(`fee` = `baseFee` + `extraFee`, 배송비는 우편번호로만 정해져 판매자마다 같음, 같은 판매자는 한 번). 주문 생성과 같은 계산(가장 높은 버전 요금표, 없으면 일반 · 3,000원)이고 택배사를 부르지 않음. `zipcode` · `sellerIds`가 없으면 400 | 로그인 |
