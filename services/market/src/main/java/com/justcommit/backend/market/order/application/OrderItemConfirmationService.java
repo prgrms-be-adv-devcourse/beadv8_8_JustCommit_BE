@@ -103,7 +103,8 @@ public class OrderItemConfirmationService {
         sellerOrderCompletion.complete(order, sellerOrder);
         if (automatic) {
             sellerOrderEventPublisher.publishAfterCommit(new OrderItemAutoConfirmedEvent(
-                    item.getId(), order.getId(), sellerOrder.getId(), order.getBuyerId(), LocalDateTime.now()));
+                    item.getId(), order.getId(), sellerOrder.getId(), order.getBuyerId(), LocalDateTime.now(),
+                    item.getProductName()));
         }
     }
 }

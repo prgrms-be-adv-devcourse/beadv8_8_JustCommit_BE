@@ -31,9 +31,9 @@ class SellerOrderEventPublisherTest {
     @Test
     @DisplayName("판매자 주문 알림 이벤트 3개를 market.events.v1 · Key sellerOrderId로 Outbox에 기록한다")
     void publishesToOutbox() {
-        SellerOrderPaidEvent paid = new SellerOrderPaidEvent(8L, 21L, 10L, NOW);
-        SellerOrderCancelledEvent cancelled = new SellerOrderCancelledEvent(9L, 8L, 21L, 10L, NOW);
-        OrderItemAutoConfirmedEvent autoConfirmed = new OrderItemAutoConfirmedEvent(11L, 9L, 8L, 10L, NOW);
+        SellerOrderPaidEvent paid = new SellerOrderPaidEvent(8L, 21L, 10L, NOW, "몬스테라 외 1건");
+        SellerOrderCancelledEvent cancelled = new SellerOrderCancelledEvent(9L, 8L, 21L, 10L, NOW, "몬스테라 외 1건");
+        OrderItemAutoConfirmedEvent autoConfirmed = new OrderItemAutoConfirmedEvent(11L, 9L, 8L, 10L, NOW, "몬스테라");
 
         publisher.publishAfterCommit(paid);
         publisher.publishAfterCommit(cancelled);
@@ -51,15 +51,19 @@ class SellerOrderEventPublisherTest {
         assertThat(cancelled.eventType()).isEqualTo("SellerOrderCancelled");
         assertThat(autoConfirmed.eventType()).isEqualTo("OrderItemAutoConfirmed");
         assertThat(paid.topic()).isEqualTo(KafkaTopics.MARKET_EVENTS);
+        // 상품 요약 칸을 더해 payload 형식이 바뀌었다 (ADR 0038, #755)
+        assertThat(paid.version()).isEqualTo(2);
+        assertThat(cancelled.version()).isEqualTo(2);
+        assertThat(autoConfirmed.version()).isEqualTo(2);
         assertThat(cancelled.aggregateId()).isEqualTo("8");
     }
 
     @Test
     @DisplayName("수락, 거절 이벤트를 market.events.v1 · Key sellerOrderId로 Outbox에 기록한다 (#288)")
     void publishesDecisionEventsToOutbox() {
-        SellerOrderAcceptedEvent accepted = new SellerOrderAcceptedEvent(9L, 8L, 21L, 10L, 1, NOW);
+        SellerOrderAcceptedEvent accepted = new SellerOrderAcceptedEvent(9L, 8L, 21L, 10L, 1, NOW, "몬스테라");
         SellerOrderRejectedEvent rejected = new SellerOrderRejectedEvent(9L, 8L, 21L, 10L,
-                SellerOrderRejectReason.AUTO, NOW);
+                SellerOrderRejectReason.AUTO, NOW, "몬스테라");
 
         publisher.publishAfterCommit(accepted);
         publisher.publishAfterCommit(rejected);
@@ -75,20 +79,20 @@ class SellerOrderEventPublisherTest {
     @Test
     @DisplayName("수락 이벤트 봉투를 알림 쪽 record 모양으로 읽으면 모든 값이 같고 eventType은 SellerOrderAccepted")
     void acceptedPayloadMatchesNotificationContract() {
-        SellerOrderAcceptedEvent event = new SellerOrderAcceptedEvent(9L, 8L, 21L, 10L, 2, NOW);
+        SellerOrderAcceptedEvent event = new SellerOrderAcceptedEvent(9L, 8L, 21L, 10L, 2, NOW, "몬스테라 외 2건");
 
         EventEnvelope envelope = roundTrip(event);
 
         assertThat(envelope.eventType()).isEqualTo("SellerOrderAccepted");
         assertThat(mapper.readPayload(envelope, NotificationSellerOrderAccepted.class))
-                .isEqualTo(new NotificationSellerOrderAccepted(9L, 8L, 21L, 10L, 2, NOW));
+                .isEqualTo(new NotificationSellerOrderAccepted(9L, 8L, 21L, 10L, 2, NOW, "몬스테라 외 2건"));
     }
 
     @Test
     @DisplayName("거절 이벤트 봉투를 알림 쪽 record 모양으로 읽으면 모든 값이 같고 reason은 SELLER, AUTO 이름 문자열")
     void rejectedPayloadMatchesNotificationContract() {
         for (SellerOrderRejectReason reason : SellerOrderRejectReason.values()) {
-            SellerOrderRejectedEvent event = new SellerOrderRejectedEvent(9L, 8L, 21L, 10L, reason, NOW);
+            SellerOrderRejectedEvent event = new SellerOrderRejectedEvent(9L, 8L, 21L, 10L, reason, NOW, "몬스테라");
 
             EventEnvelope envelope = roundTrip(event);
 
@@ -96,7 +100,7 @@ class SellerOrderEventPublisherTest {
             assertThat(envelope.payload().get("reason").asString()).isEqualTo(reason.name());
             assertThat(mapper.readPayload(envelope, NotificationSellerOrderRejected.class))
                     .isEqualTo(new NotificationSellerOrderRejected(9L, 8L, 21L, 10L,
-                            NotificationRejectReason.valueOf(reason.name()), NOW));
+                            NotificationRejectReason.valueOf(reason.name()), NOW, "몬스테라"));
         }
     }
 
@@ -107,12 +111,14 @@ class SellerOrderEventPublisherTest {
 
     // notification의 messaging.event.SellerOrderAcceptedEvent와 같은 모양 (필드 이름, 순서, 타입)
     private record NotificationSellerOrderAccepted(Long orderId, Long sellerOrderId, Long sellerId, Long buyerId,
-                                                   int rejectedItemCount, LocalDateTime acceptedAt) {
+                                                   int rejectedItemCount, LocalDateTime acceptedAt,
+                                                   String itemSummary) {
     }
 
     // notification의 messaging.event.SellerOrderRejectedEvent와 같은 모양
     private record NotificationSellerOrderRejected(Long orderId, Long sellerOrderId, Long sellerId, Long buyerId,
-                                                   NotificationRejectReason reason, LocalDateTime rejectedAt) {
+                                                   NotificationRejectReason reason, LocalDateTime rejectedAt,
+                                                   String itemSummary) {
     }
 
     // notification의 messaging.event.SellerOrderRejectReason과 같은 값

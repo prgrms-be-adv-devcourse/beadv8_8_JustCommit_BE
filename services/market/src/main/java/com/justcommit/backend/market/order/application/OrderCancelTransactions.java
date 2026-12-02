@@ -429,7 +429,8 @@ public class OrderCancelTransactions {
                     order.getId(), sellerOrder.getId(), sellerOrder.getSellerId(), productName, now));
         } else if (items.stream().noneMatch(item -> item.getStatus() == OrderItemStatus.CANCEL_PROCESSING)) {
             sellerOrderEventPublisher.publishAfterCommit(new SellerOrderCancelledEvent(
-                    order.getId(), sellerOrder.getId(), sellerOrder.getSellerId(), order.getBuyerId(), now));
+                    order.getId(), sellerOrder.getId(), sellerOrder.getSellerId(), order.getBuyerId(), now,
+                    OrdersItem.summaryOf(items)));
         }
         return sellerOrder;
     }

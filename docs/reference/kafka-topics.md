@@ -75,7 +75,7 @@
 
 시각 칸은 market 서버 시간(서울)의 `LocalDateTime`입니다.
 
-`itemSummary`는 첫 상품명 또는 「첫 상품명 외 N건」입니다. notification이 market을 조회하지 않고 payload만으로 알림 문구를 만들도록 알림을 받는 이벤트에 싣습니다 → [ADR 0038](../decisions/0038-notification-item-summary-in-event-payload.md). `SellerOrderPaid` · `SellerOrderCancelled` · `SellerOrderAccepted` · `SellerOrderRejected`의 `itemSummary`와 `OrderItemAutoConfirmed`의 `productName`은 #750에서 추가해 코드 반영 전이며, 반영할 때 칸이 바뀌므로 `version`을 올립니다.
+`itemSummary`는 첫 상품명 또는 「첫 상품명 외 N건」입니다. notification이 market을 조회하지 않고 payload만으로 알림 문구를 만들도록 알림을 받는 이벤트에 싣습니다 → [ADR 0038](../decisions/0038-notification-item-summary-in-event-payload.md). `SellerOrderPaid` · `SellerOrderCancelled` · `SellerOrderAccepted` · `SellerOrderRejected`의 `itemSummary`와 `OrderItemAutoConfirmed`의 `productName`은 칸을 더해 `version` 2입니다 (#755). 받는 쪽은 모르는 칸을 무시하므로 배포 순서와 상관없고, 칸이 없는 v1 이벤트는 상품 요약 없이 알림을 만듭니다.
 
 ### market → product (Key `orderId`, #277)
 

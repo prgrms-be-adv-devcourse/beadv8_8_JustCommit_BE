@@ -3,8 +3,6 @@ package com.justcommit.backend.notification.application;
 import com.justcommit.backend.common.exception.BusinessException;
 import com.justcommit.backend.common.response.PagingResponse;
 import com.justcommit.backend.common.security.AuthMember;
-import com.justcommit.backend.notification.client.market.ShipmentQuery;
-import com.justcommit.backend.notification.client.market.ShipmentResult;
 import com.justcommit.backend.notification.domain.Notification;
 import com.justcommit.backend.notification.domain.NotificationErrorCode;
 import com.justcommit.backend.notification.domain.NotificationType;
@@ -40,25 +38,20 @@ public class NotificationService {
 
     private final NotificationRepository notificationRepository;
     private final NotificationSseRegistry sseRegistry;
-    private final ShipmentQuery shipmentQuery;
 
-    // 주문 id 없이 만드는 알림 (판매자 알림은 sellerOrderId로 판매 주문 상세로 이동)
+    // 주문 id · 상품 요약 없이 만드는 알림 (판매자 알림은 sellerOrderId로 판매 주문 상세로 이동)
     @Transactional
     public void create(Long memberId, NotificationType type, Long sellerOrderId, String eventKey) {
-        create(memberId, type, null, sellerOrderId, eventKey);
+        create(memberId, type, null, sellerOrderId, null, eventKey);
     }
 
-    // 상품 요약을 모르는 이벤트(주문 쪽 이벤트)는 판매자 주문의 배송에 저장된 상품 요약을 조회해 쓴다
-    @Transactional
-    public void create(Long memberId, NotificationType type, Long orderId, Long sellerOrderId, String eventKey) {
-        save(memberId, type, orderId, sellerOrderId, () -> itemSummaryOf(sellerOrderId), eventKey);
-    }
-
-    // 상품 요약을 이벤트로 받은 경우(배송 이벤트)는 조회하지 않는다
+    // 상품 요약은 market이 이벤트 payload로 보낸 값을 그대로 쓰고 market을 조회하지 않는다 (ADR 0038).
+    // 요약 칸이 없는 옛 이벤트(null)도 알림은 만든다
     @Transactional
     public void create(Long memberId, NotificationType type, Long orderId, Long sellerOrderId, String itemSummary,
                        String eventKey) {
-        save(memberId, type, orderId, sellerOrderId, () -> itemSummary, eventKey);
+        save(memberId, type, eventKey,
+                () -> new Notification(memberId, type, orderId, sellerOrderId, itemSummary, eventKey));
     }
 
     // 문구가 이벤트마다 다른 주문 쪽 알림 (정산 금액). 판매자 알림이라 판매 주문 상세(sellerOrderId)로 이동한다
@@ -79,12 +72,6 @@ public class NotificationService {
                 : type.getMessage() + " 사유: " + detail;
         save(memberId, type, eventKey, () -> new Notification(memberId, type, truncate(message), null, null,
                 productId, productTitle, eventKey));
-    }
-
-    private void save(Long memberId, NotificationType type, Long orderId, Long sellerOrderId,
-                      Supplier<String> itemSummary, String eventKey) {
-        save(memberId, type, eventKey,
-                () -> new Notification(memberId, type, orderId, sellerOrderId, itemSummary.get(), eventKey));
     }
 
     // 이벤트로 알림을 만든다. 같은 이벤트가 다시 오면(Kafka 중복 전달) 새로 만들지 않는다.
@@ -165,20 +152,6 @@ public class NotificationService {
             members.addAll(sseRegistry.membersWithRole(role));
         }
         return members;
-    }
-
-    // 상품 요약은 알림의 이름표일 뿐이라, 조회에 실패해도 알림은 만든다
-    private String itemSummaryOf(Long sellerOrderId) {
-        if (sellerOrderId == null) {
-            return null;
-        }
-        try {
-            ShipmentResult shipment = shipmentQuery.findBySellerOrderId(sellerOrderId);
-            return shipment == null ? null : shipment.itemSummary();
-        } catch (RuntimeException e) {
-            log.warn("알림 상품 요약 조회 실패: sellerOrderId={}", sellerOrderId, e);
-            return null;
-        }
     }
 
     // SSE로는 "새 알림 왔음" 신호(안 읽은 수)만 보낸다. 알림 원본은 DB에 있어 연결이 끊겨도 다시 조회하면 맞춰진다.

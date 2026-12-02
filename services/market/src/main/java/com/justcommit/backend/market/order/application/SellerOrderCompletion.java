@@ -59,12 +59,12 @@ public class SellerOrderCompletion {
         if (amounts.type() == SellerOrderSettlementAmounts.Type.PURCHASE_CONFIRMED) {
             purchaseConfirmedEventPublisher.publishAfterCommit(new PurchaseConfirmedEvent(
                     sellerOrder.getId(), sellerOrder.getSellerId(), amounts.saleAmount(), amounts.shippingFee(),
-                    amounts.sellerBurdenAmount(), sellerOrder.getConfirmedAt(), itemSummary(confirmed)));
+                    amounts.sellerBurdenAmount(), sellerOrder.getConfirmedAt(), OrdersItem.summaryOf(confirmed)));
             return;
         }
         sellerOrderEventPublisher.publishAfterCommit(new SellerOrderReturnedEvent(
                 sellerOrder.getId(), sellerOrder.getSellerId(), amounts.sellerBurdenAmount(),
-                sellerOrder.getConfirmedAt(), itemSummary(returned)));
+                sellerOrder.getConfirmedAt(), OrdersItem.summaryOf(returned)));
     }
 
     // 모든 판매자 주문이 끝났을 때만 바꾼다. 구매 확정이나 반품 완료가 하나라도 있으면(정산 이벤트가 나감) 완료,
@@ -107,10 +107,5 @@ public class SellerOrderCompletion {
 
     private static List<OrdersItem> itemsIn(SellerOrder sellerOrder, OrderItemStatus status) {
         return sellerOrder.getItems().stream().filter(i -> i.getStatus() == status).toList();
-    }
-
-    private static String itemSummary(List<OrdersItem> items) {
-        List<String> names = items.stream().map(OrdersItem::getProductName).toList();
-        return names.size() == 1 ? names.getFirst() : names.getFirst() + " 외 " + (names.size() - 1) + "건";
     }
 }

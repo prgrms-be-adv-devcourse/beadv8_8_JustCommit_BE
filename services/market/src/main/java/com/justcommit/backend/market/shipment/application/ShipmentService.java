@@ -48,7 +48,7 @@ public class ShipmentService {
     // 택배사 예약은 예약 큐(bookReadyShipments)가 맡는다. 수락 응답이 택배사 지연 · 장애와 무관해진다 (#351).
     // 택배 주문번호의 날짜는 배송 생성일(= 수락일)이다
     public void createShipment(Long sellerOrderId, List<String> productNames) {
-        Shipment shipment = shipmentRepository.save(new Shipment(sellerOrderId, itemSummary(productNames)));
+        Shipment shipment = shipmentRepository.save(new Shipment(sellerOrderId, ItemSummary.of(productNames)));
         shipment.assignCourierOrderNo(LocalDate.now());
         shipmentRepository.save(shipment);
     }
@@ -250,14 +250,6 @@ public class ShipmentService {
             return new CourierBookingRequest(buyerParty, sellerParty, shipment.getItemSummary());
         }
         return new CourierBookingRequest(sellerParty, buyerParty, shipment.getItemSummary());
-    }
-
-    private String itemSummary(List<String> productNames) {
-        String first = productNames.getFirst();
-        if (productNames.size() == 1) {
-            return first;
-        }
-        return String.format("%s 외 %d건", first, productNames.size() - 1);
     }
 
     private String fullAddress(String address1, String address2) {

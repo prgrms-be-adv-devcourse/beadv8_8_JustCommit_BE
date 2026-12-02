@@ -67,12 +67,14 @@ class NotificationKafkaIntegrationTest {
     @DisplayName("market.events.v1의 SellerOrderPaid 봉투를 받으면 판매자에게 수락 요청 알림이 생긴다")
     void createsSellerOrderPaidNotification() {
         kafkaTemplate.send(KafkaTopics.MARKET_EVENTS, "5101", envelope("SellerOrderPaid", "5101",
-                Map.of("sellerOrderId", 5101L, "sellerId", SELLER, "buyerId", BUYER, "paidAt", "2026-11-19T10:00:00")));
+                Map.of("sellerOrderId", 5101L, "sellerId", SELLER, "buyerId", BUYER, "paidAt", "2026-11-19T10:00:00",
+                        "itemSummary", "몬스테라 외 1건")));
 
         Notification notification = await("SELLER_ORDER_PAID:5101");
         assertThat(notification.getMemberId()).isEqualTo(SELLER);
         assertThat(notification.getType()).isEqualTo(NotificationType.SELLER_ORDER_PAID);
         assertThat(notification.getSellerOrderId()).isEqualTo(5101L);
+        assertThat(notification.getItemSummary()).isEqualTo("몬스테라 외 1건"); // payload 값을 그대로 (ADR 0038)
     }
 
     @Test
