@@ -1,1 +1,0 @@
-- 2026-12-02 · decisions/0037 · flows/image-review.md · services/product.md · conventions/resilience.md · reference/env-vars.md · 사진 검수 품종 불일치 2차 확인(천남성과 일치 · Pl@ntNet) 🟨 → ✅ 확정, 한계(위장 표본 10장)는 ADR에 그대로 (#704)
