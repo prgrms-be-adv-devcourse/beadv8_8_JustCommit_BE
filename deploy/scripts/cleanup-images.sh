@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 앱 서버 옛 이미지 정리 (#674). docs/infra/deploy.md 「디스크 정리」
+# 앱 서버 옛 이미지 정리 (#674). docs/infra/deploy.md 「CI/CD」 표의 「옛 이미지 정리」 행
 #
 # 사용 (앱 서버에서):
 #   bash deploy/scripts/cleanup-images.sh            # dry-run: 지울 목록만 출력 (기본)
