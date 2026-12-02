@@ -1,7 +1,7 @@
 # Gateway (Spring Cloud Gateway)
 
 > 언제 읽나: Gateway (Spring Cloud Gateway) 코드를 고치거나, 이 서비스가 무엇을 갖고 누구와 통신하는지 확인할 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-24 · 관련: Miro 4 · 6 · 14, A2, 노션 기획안 「MSA 분리 지점」
+> 상태: ✅ 확정 · 마지막 수정 2026-12-02 · 관련: Miro 4 · 6 · 14, A2, 노션 기획안 「MSA 분리 지점」
 
 ## 하는 일
 
@@ -10,7 +10,7 @@
 | 라우팅 | 외부 경로 `/api/v1/**`를 서비스별로 전달 (market은 K3s Service 이름). `/internal/**`은 라우팅하지 않음 |
 | 1차 인증 | RS256 공개키로 서명 · 만료 검증 + 블랙리스트 · 회원 단위 폐기 확인, ADMIN 경로 권한 확인 → [인증 규칙](../conventions/auth.md) |
 | 토큰 전달 | 검증한 토큰을 그대로 서비스에 전달 (`X-User-*` 헤더 안 씀) |
-| 요청 수 제한 | SCG `RedisRateLimiter` (IP 기준, Nginx가 덮어쓴 `X-Forwarded-For`) |
+| 요청 수 제한 | SCG `RedisRateLimiter`. 로그인 · 인증번호 발송 · 가입 계정 안내 · 품종 의미 검색은 IP 기준(`ClientIpKeyResolver`, Nginx가 덮어쓴 `X-Forwarded-For`), 챗봇은 회원 ID 기준(`MemberKeyResolver`, 인증 필터가 남긴 회원 ID). 경로별 값은 아래 「정책」 |
 | 타임아웃 · 실패 응답 | 경로별 타임아웃, 서킷 브레이커 없음 → [장애 처리 값](../conventions/resilience.md) |
 | CORS | Gateway에서만 처리. 허용 출처는 `CORS_ALLOWED_ORIGINS` (지금 프론트는 같은 출처라 실제로는 안 쓰임) |
 
