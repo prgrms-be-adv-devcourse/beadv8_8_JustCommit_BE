@@ -1,7 +1,7 @@
 # notification 서비스
 
 > 언제 읽나: notification 서비스 코드를 고치거나, 이 서비스가 무엇을 갖고 누구와 통신하는지 확인할 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-21 · 관련: Miro 5 · 10, 노션 기획안 「MSA 분리 지점」
+> 상태: ✅ 확정 · 마지막 수정 2026-12-02 · 관련: Miro 5 · 10, 노션 기획안 「MSA 분리 지점」
 
 ## 하는 일
 
@@ -27,9 +27,7 @@
 
 ## 호출하는 내부 API
 
-| 대상 | 용도 | 상태 |
-|---|---|---|
-| market | 알림 문구용 배송 정보 (`GET /internal/v1/shipments?sellerOrderIds=`) | 🟨 제안 |
+없음. 알림 문구에 쓰는 상품 요약은 market 이벤트 payload로 받습니다 → [ADR 0038](../decisions/0038-notification-item-summary-in-event-payload.md)
 
 ## 발행 이벤트
 
