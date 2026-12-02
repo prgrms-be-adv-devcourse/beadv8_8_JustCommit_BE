@@ -10,7 +10,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient.ResponseSpec;
 
-/** 요청 수 제한(docs/services/gateway.md, IP당 1분 5회 · 챗봇은 회원당 1분 10회)과 CORS(Gateway에서만) */
+/** 요청 수 제한(docs/services/gateway.md, IP당 1분 5회 · 중복 확인은 IP당 · 챗봇은 회원당 연속 10회)과 CORS(Gateway에서만) */
 class RateLimitAndCorsIntegrationTest extends GatewayIntegrationTest {
 
   private static final String ALLOWED_ORIGIN = "http://localhost:5173";
@@ -82,6 +82,32 @@ class RateLimitAndCorsIntegrationTest extends GatewayIntegrationTest {
   }
 
   @Test
+  @DisplayName("중복 확인은 경로마다 같은 IP의 연속 10회까지 통과, 11번째 429. 다른 IP는 따로 셈 (#764)")
+  void availabilityLimitPerIp() {
+    for (int i = 0; i < 10; i++) {
+      get("/api/v1/users/phoneAvailability?phone=01012345678", "10.0.0.9").expectStatus().isOk();
+    }
+    get("/api/v1/users/phoneAvailability?phone=01012345678", "10.0.0.9")
+        .expectStatus().isEqualTo(429)
+        .expectBody()
+        .jsonPath("$.code").isEqualTo("TOO_MANY_REQUESTS");
+    get("/api/v1/users/phoneAvailability?phone=01012345678", "10.0.0.10").expectStatus().isOk();
+
+    for (int i = 0; i < 10; i++) {
+      get("/api/v1/users/nicknameAvailability?nickname=plant", "10.0.0.9").expectStatus().isOk();
+    }
+    get("/api/v1/users/nicknameAvailability?nickname=plant", "10.0.0.9").expectStatus().isEqualTo(429);
+  }
+
+  @Test
+  @DisplayName("카카오 로그인 시작은 요청 수 제한 없음 (#764)")
+  void kakaoLoginStartIsNotLimited() {
+    for (int i = 0; i < 12; i++) {
+      get("/oauth2/authorization/kakao", "10.0.0.11").expectStatus().isOk();
+    }
+  }
+
+  @Test
   @DisplayName("CORS preflight: 허용 출처는 200 + 쿠키 허용 헤더, 허용 안 된 출처는 403")
   void corsPreflight() {
     preflight(ALLOWED_ORIGIN)
@@ -104,6 +130,10 @@ class RateLimitAndCorsIntegrationTest extends GatewayIntegrationTest {
 
   private ResponseSpec post(String path, String clientIp) {
     return client.post().uri(path).header("X-Forwarded-For", clientIp).exchange();
+  }
+
+  private ResponseSpec get(String path, String clientIp) {
+    return client.get().uri(path).header("X-Forwarded-For", clientIp).exchange();
   }
 
   private ResponseSpec chatbot(String accessToken, String clientIp) {
