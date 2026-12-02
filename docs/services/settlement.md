@@ -1,7 +1,7 @@
 # settlement 서비스
 
 > 언제 읽나: settlement 서비스 코드를 고치거나, 이 서비스가 무엇을 갖고 누구와 통신하는지 확인할 때
-> 상태: ✅ 확정 · 마지막 수정 2026-11-30 · 관련: Miro 5, 노션 기획안 「MSA 분리 지점」
+> 상태: ✅ 확정 · 마지막 수정 2026-12-03 · 관련: Miro 5, 노션 기획안 「MSA 분리 지점」
 
 ## 하는 일
 
@@ -34,7 +34,7 @@
 
 | API | 부르는 서비스 | 상태 |
 |---|---|---|
-| `GET /internal/v1/settlements/seller-orders/{sellerOrderId}` | market | 🟨 제안 |
+| `GET /internal/v1/settlements/sellerOrders/{sellerOrderId}` | market | ✅ 확정 |
 | `GET /internal/v1/settlements/members/{memberId}/withdrawalCheck` | member (탈퇴 확인) | ✅ 확정 |
 
 상세 → [내부 API 목록](../reference/internal-apis.md)
