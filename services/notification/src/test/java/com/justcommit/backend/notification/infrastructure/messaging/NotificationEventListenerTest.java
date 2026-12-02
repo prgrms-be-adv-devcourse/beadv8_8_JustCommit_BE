@@ -7,6 +7,7 @@ import com.justcommit.backend.notification.infrastructure.messaging.event.OrderI
 import com.justcommit.backend.notification.infrastructure.messaging.event.OrderItemReturnedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedBy;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnDecidedEvent;
+import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnPickedUpEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ReturnRequestedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.SettlementCompletedEvent;
 import com.justcommit.backend.notification.infrastructure.messaging.event.ProductAdminHiddenEvent;
@@ -226,6 +227,17 @@ class NotificationEventListenerTest {
 
         verify(notificationService).create(SELLER, NotificationType.SELLER_RETURN_REQUESTED, null, SELLER_ORDER_ID,
                 "몬스테라", "RETURN_REQUESTED:5");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @DisplayName("반품 배송 수거는 판매자에게만, 반품 배송마다 1건으로 알린다 (#773)")
+    void notifiesSellerOnReturnPickedUp() {
+        listener.onReturnPickedUp(new ReturnPickedUpEvent(30L, ORDER_ID, SELLER_ORDER_ID, SELLER, "몬스테라",
+                LocalDateTime.now()));
+
+        verify(notificationService).create(SELLER, NotificationType.SELLER_RETURN_PICKED_UP, null, SELLER_ORDER_ID,
+                "몬스테라", "RETURN_PICKED_UP:30");
         verifyNoMoreInteractions(notificationService);
     }
 

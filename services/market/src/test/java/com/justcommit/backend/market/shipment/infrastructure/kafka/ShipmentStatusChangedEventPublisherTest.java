@@ -2,6 +2,7 @@ package com.justcommit.backend.market.shipment.infrastructure.kafka;
 
 import com.justcommit.backend.common.messaging.outbox.OutboxPublisher;
 import com.justcommit.backend.market.OrderShippingInfo;
+import com.justcommit.backend.market.ReturnPickedUpEvent;
 import com.justcommit.backend.market.ShipmentStatusChangedEvent;
 import com.justcommit.backend.market.shipment.domain.Shipment;
 import com.justcommit.backend.market.shipment.domain.ShipmentStatus;
@@ -59,17 +60,34 @@ class ShipmentStatusChangedEventPublisherTest {
     }
 
     @Test
-    @DisplayName("반품 배송은 트랜잭션 안이든 밖이든 기록하지 않는다 (#383)")
+    @DisplayName("반품 배송은 수거 말고는 트랜잭션 안이든 밖이든 기록하지 않는다 (#383)")
     void skipsReturnShipment() {
-        Shipment returnShipment = Shipment.returnOf(7L, "몬스테라");
-        ReflectionTestUtils.setField(returnShipment, "id", 2L);
-        returnShipment.book("404000000002", BOOKED_AT);
+        Shipment returnShipment = returnShipment();
 
         publisher.publishAfterCommit(returnShipment, ORDER_INFO, BOOKED_AT);
         TransactionSynchronizationManager.setActualTransactionActive(true);
+        publisher.publishAfterCommit(returnShipment, ShipmentStatus.IN_TRANSIT, ORDER_INFO, BOOKED_AT);
         publisher.publishAfterCommit(returnShipment, ShipmentStatus.DELIVERED, ORDER_INFO, BOOKED_AT);
 
         verifyNoInteractions(outboxPublisher, transactionManager);
+    }
+
+    @Test
+    @DisplayName("반품 배송이 수거되면 ShipmentStatusChanged 대신 ReturnPickedUp을 판매자 알림용으로 기록한다 (#773)")
+    void publishesReturnPickedUp() {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        LocalDateTime pickedUpAt = LocalDateTime.of(2026, 11, 20, 11, 0);
+
+        publisher.publishAfterCommit(returnShipment(), ShipmentStatus.PICKED_UP, ORDER_INFO, pickedUpAt);
+
+        verify(outboxPublisher).publish(new ReturnPickedUpEvent(2L, 9L, 7L, 20L, "몬스테라", pickedUpAt));
+    }
+
+    private Shipment returnShipment() {
+        Shipment shipment = Shipment.returnOf(7L, "몬스테라");
+        ReflectionTestUtils.setField(shipment, "id", 2L);
+        shipment.book("404000000002", BOOKED_AT);
+        return shipment;
     }
 
     private Shipment bookedShipment() {
