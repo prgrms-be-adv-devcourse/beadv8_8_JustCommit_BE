@@ -9,7 +9,7 @@
 
 | 제공 | API | 부르는 서비스 | 용도 | 멱등 키 | 상태 |
 |---|---|---|---|---|---|
-| member | `GET /internal/v1/members/{memberId}/account` | payment | 인출 신청 때 계좌 받기: `bankCode`(금융결제원 3자리) · `accountNo`(member가 복호화한 원문) · `accountHolder`. 없는 회원 · 탈퇴 회원은 404 `MEMBER_NOT_FOUND`. ⬜ 운영 전송 보호 방식(서비스 간 HTTPS 또는 응답 암호화)은 payment · 인프라 담당과 정함 | – | ✅ member 구현 · ✅ payment 연동(#387) |
+| member | `GET /internal/v1/members/{memberId}/account` | payment | 인출 신청 때 계좌 받기: `bankCode`(금융결제원 3자리) · `accountNo`(member가 복호화한 원문) · `accountHolder`. 없는 회원 · 탈퇴 회원은 404 `MEMBER_NOT_FOUND`. `INACTIVE` 회원은 조회 가능. 전송 보호는 아래 참조 | – | ✅ member 구현 · ✅ payment 연동(#387) |
 | market | `GET /internal/v1/orders/members/{memberId}/withdrawalCheck` | member | `hasWithdrawalBlocker` + 차단 사유 코드 (`ACTIVE_BUYER_ORDER` 구매자로 진행 중 주문 · `ACTIVE_SELLER_ORDER` 판매자로 진행 중 주문), `details`에 `activeBuyerOrderCount` · `activeSellerOrderCount`. 진행 중: 주문 `PAYMENT_PENDING`, `PAYMENT_PROCESSING`, `REVIEW_REQUIRED`, `PAID` 중 주문상품 `ACCEPT_PENDING`(판매자 수락 대기), `NORMAL`, `CANCEL_PROCESSING`, `REVIEW_REQUIRED`, `RETURN_REQUESTED`, `RETURN_IN_TRANSIT`, `RETURN_PROCESSING`가 있는 주문 | – | ✅ |
 | payment | `GET /internal/v1/payments/members/{memberId}/withdrawalCheck` | member | `hasWithdrawalBlocker` + 차단 사유 코드 (`WALLET_BALANCE_REMAINING` 지갑 잔액 남음 · `TRANSACTION_IN_PROGRESS` 진행 중 충전 · 인출 · `SELLER_DEBT_REMAINING` 판매자 미수금 남음), `details`에 `walletBalance` · `hasPendingTransactions` · `outstandingDebt`. 지갑 없는 회원은 200 + `hasWithdrawalBlocker: false` + `blockingReasons: []` | – | ✅ |
 | settlement | `GET /internal/v1/settlements/members/{memberId}/withdrawalCheck` | member | `hasWithdrawalBlocker` + 차단 사유 코드 (`INCOMPLETE_SETTLEMENT` 완료되지 않은 정산), `details`에 `incompleteSettlementCount`. 완료되지 않은 정산: 판매자(`sellerId`)의 `PENDING`, `FAILED` 정산 (0원 정산, 음수 정산 포함). 정산 기록이 없는 회원은 200 + `hasWithdrawalBlocker: false` + `blockingReasons: []` | – | ✅ |
@@ -27,6 +27,10 @@
 | ai | `POST /internal/v1/recommendations/cart` | market | 장바구니 추천. 요청: 장바구니 상품 ID, 최근 구매 확정 상품 ID(`orders_item.status = CONFIRMED`, 최근 90일, 최신순 최대 20개. 기준 시각은 `SellerOrder.confirmedAt`(최근 90일 · 최신순). 주문상품별 확정 시각이 없어, 판매자 주문의 상품이 모두 확정되기 전(배송 완료 후 최대 3일, 자동 확정 때까지)의 `CONFIRMED` 주문상품은 빠짐). 응답: 추천 상품 ID + 추천 이유(카드 정보 · 본인 상품 · 구매 불가 상품 제외는 market). 형식: 요청 `{cartProductIds, purchasedProductIds, size}`(market은 화면 `size`의 2배, 최대 20을 보냄), 응답 `data.items[{productId, reason}]`(추천 순서대로) → [ADR 0021](../decisions/0021-product-event-payload-ai-snapshot.md) | – | ✅ |
 
 판매 완료 · 결제 전 예약 해제 · 판매 재개는 내부 API가 아니라 market 이벤트입니다 → [Kafka 토픽 표](kafka-topics.md), [ADR 0016](../decisions/0016-product-sale-events-from-market.md). product → ai 호출은 없습니다 (상품 의미 검색은 챗봇이 맡고, 상품 글은 상품 이벤트 payload v3로 받음). ai는 상품 정보를 이벤트로 받아 ai → product 호출도 없습니다 → [ADR 0021](../decisions/0021-product-event-payload-ai-snapshot.md). 계좌 변경 때 다른 서비스 확인 호출은 없습니다 (노션 2.3).
+
+**계좌 조회 전송 보호**
+
+현재 운영 배포 정의(`docker-compose.app.yml`)에서 payment는 같은 앱 서버의 member로 내부 HTTP 요청을 보냅니다. member는 `X-Internal-Key`를 검사하고, 외부 Gateway는 `/internal/**`를 라우팅하지 않아 404를 반환합니다. ✅ 현재 배치에서는 서비스 간 HTTPS와 계좌 응답 암호화를 추가하지 않습니다. 배치나 네트워크 경계가 바뀌면 재검토합니다 → [ADR 0039](../decisions/0039-member-account-transport.md).
 
 **상품 예약** `POST /internal/v1/products/reservations` 규칙 (노션 3.10):
 
